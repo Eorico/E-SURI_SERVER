@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
 
 from api.assessment.application.assessment_service import AssessmentService
 from api.assessment.domain.model import Assessment, AssessmentStatus
@@ -118,17 +117,8 @@ class ScanService:
             content_type=content_type,
         )
 
-        submission = self.submissions.update(
-            submission,
-            image_path=path,
-            score=score,
-            flagged_count=len(flagged),
-            status=SubmissionStatus.review if flagged else SubmissionStatus.approved,
-            scanned_at=datetime.now(timezone.utc),
-            scanned_by=scanned_by,
-            approved_at=None if flagged else datetime.now(timezone.utc),
-            approved_by=None if flagged else scanned_by,
-        )
+        submission.record_scan(image_path=path, score=score, flagged=len(flagged), by=scanned_by)
+        submission = self.submissions.save(submission)
 
         # The key is frozen from the first scan onwards.
         self.assessment_service.lock_answer_key(assessment)
@@ -182,14 +172,8 @@ class ScanService:
         score = sum(1 for row in rows if row.is_correct)
         remaining = [row.item_no for row in rows if row.flag is not ResponseFlag.none]
 
-        submission = self.submissions.update(
-            submission,
-            score=score,
-            flagged_count=len(remaining),
-            status=SubmissionStatus.review if remaining else SubmissionStatus.approved,
-            approved_at=None if remaining else datetime.now(timezone.utc),
-            approved_by=None if remaining else resolved_by,
-        )
+        submission.mark(score=score, flagged=len(remaining), by=resolved_by)
+        submission = self.submissions.save(submission)
 
         return ScoredPaper(
             submission=submission,
@@ -205,15 +189,8 @@ class ScanService:
         submission = self.submissions.get(submission_id)
         if submission is None:
             raise NotFoundError("That submission does not exist.")
-        if submission.status is SubmissionStatus.missing:
-            raise ConflictError("That paper has not been scanned yet.")
-        return self.submissions.update(
-            submission,
-            status=SubmissionStatus.approved,
-            flagged_count=0,
-            approved_at=datetime.now(timezone.utc),
-            approved_by=approved_by,
-        )
+        submission.approve(by=approved_by)
+        return self.submissions.save(submission)
 
     # --- helpers ----------------------------------------------------------
     def _score(

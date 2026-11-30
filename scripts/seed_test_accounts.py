@@ -40,7 +40,8 @@ from api.identity.infrastructure.profile_repository import (
     ProfileRepository,
 )
 from api.school.infrastructure.school_repository import LearningAreaRepository, SchoolRepository
-from api.identity.application.auth_service import AuthService, MongoAuthGateway
+from api.identity.application.auth_service import AuthService
+from api.identity.infrastructure.auth_gateway import MongoAuthGateway
 
 #: Twelve characters with a digit and a symbol, which is what the password
 #: policy asks for. Shared by all five on purpose - this is a test fixture.

@@ -5,11 +5,12 @@ document - with the role details embedded beside it.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, ClassVar
 
 from pydantic import Field, field_validator, model_validator
 
+from api.identity.domain.permissions import permissions_for
 from api.identity.domain.roles import AdminType, RoleName, UserRole
 from api.shared.domain.model import EmbeddedDoc, TimestampedDoc, utcnow
 
@@ -203,6 +204,43 @@ class Profile(TimestampedDoc):
     def is_locked(self) -> bool:
         return self.locked_until is not None and self.locked_until > utcnow()
 
+    # --- what happens to an account -----------------------------------------
+    def confirm_email(self) -> None:
+        """The address is proven. Idempotent: the first proof is the one kept."""
+        if self.email_confirmed_at is None:
+            self.email_confirmed_at = utcnow()
+
+    def record_sign_in(self) -> None:
+        """A successful sign-in clears the failure count.
+
+        Otherwise a teacher who mistypes nine times and then succeeds stays one
+        slip from a lock for ever.
+        """
+        self.last_sign_in_at = utcnow()
+        self._unlock()
+
+    def record_failed_sign_in(self, *, lock_after: int, lock_for: timedelta) -> bool:
+        """Count a wrong password; returns True if this one locked the account."""
+        self.failed_sign_ins += 1
+        if self.failed_sign_ins < lock_after:
+            return False
+        self.locked_until = utcnow() + lock_for
+        return True
+
+    def change_password(self, password_hash: str) -> None:
+        """A new password also lifts any lock.
+
+        Whoever can set one - from a reset link - has proven more than a
+        password attempt would, and leaving them locked out afterwards would
+        be absurd.
+        """
+        self.password_hash = password_hash
+        self._unlock()
+
+    def _unlock(self) -> None:
+        self.failed_sign_ins = 0
+        self.locked_until = None
+
     coordinator_assignment: CoordinatorAssignment | None = None
     administrator_profile: AdministratorProfile | None = None
 
@@ -278,10 +316,5 @@ class Profile(TimestampedDoc):
         boundary and must never be treated as one - every route checks the
         same grant table server-side, and a client that ignores this list gets
         exactly as far as one that honours it.
-
-        Imported here rather than at module scope to keep the documents free
-        of a dependency on the authorisation rules.
         """
-        from api.identity.domain.permissions import permissions_for
-
         return sorted(p.value for p in permissions_for(self.role, self.admin_type))

@@ -11,7 +11,8 @@ from pydantic import Field
 
 from api.assessment.domain.model import AssessmentType
 from api.school.domain.model import Class, Student
-from api.shared.domain.model import TimestampedDoc
+from api.shared.domain.errors import ConflictError
+from api.shared.domain.model import TimestampedDoc, utcnow
 
 
 class CertificateType(str, enum.Enum):
@@ -41,3 +42,15 @@ class Certificate(TimestampedDoc):
     #: Hydration slots.
     student: Student | None = Field(default=None, exclude=True)
     class_: Class | None = Field(default=None, exclude=True)
+
+    def release(self, kind: CertificateType, *, by: uuid.UUID) -> None:
+        """Issue it - or re-issue it, if what the learner earned has changed."""
+        self.type = kind
+        self.status = CertificateStatus.released
+        self.issued_by = by
+        self.issued_at = utcnow()
+
+    def revoke(self) -> None:
+        if self.status is CertificateStatus.revoked:
+            raise ConflictError("That certificate is already revoked.")
+        self.status = CertificateStatus.revoked

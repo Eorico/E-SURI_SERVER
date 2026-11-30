@@ -1,8 +1,7 @@
-"""Dependency wiring.
+"""How the school context's services and repositories are built for a request.
 
-Every service is built here from repositories, so routes depend on an
-abstraction and never construct their own collaborators (DIP). Swapping a
-component — an in-memory object store for tests, a different scanner — means
+Routes depend on what these return and never construct collaborators
+themselves (dependency inversion), so swapping an implementation means
 changing one provider.
 """
 
@@ -23,6 +22,7 @@ from api.school.infrastructure.school_repository import (
 from api.school.infrastructure.student_repository import EnrollmentRepository, StudentRepository
 from api.school.infrastructure.term_repository import TermRepository
 from api.shared.infrastructure.mongo import get_db
+from api.shared.interface.dependencies import repository
 
 
 def get_class_service(db: Database = Depends(get_db)) -> ClassService:
@@ -47,21 +47,8 @@ def get_term_service(db: Database = Depends(get_db)) -> TermService:
     )
 
 
-def get_schools(db: Database = Depends(get_db)) -> SchoolRepository:
-    return SchoolRepository(db)
-
-
-def get_departments(db: Database = Depends(get_db)) -> DepartmentRepository:
-    return DepartmentRepository(db)
-
-
-def get_learning_areas(db: Database = Depends(get_db)) -> LearningAreaRepository:
-    return LearningAreaRepository(db)
-
-
-def get_sections(db: Database = Depends(get_db)) -> SectionRepository:
-    return SectionRepository(db)
-
-
-def get_students(db: Database = Depends(get_db)) -> StudentRepository:
-    return StudentRepository(db)
+get_schools = repository(SchoolRepository)
+get_departments = repository(DepartmentRepository)
+get_learning_areas = repository(LearningAreaRepository)
+get_sections = repository(SectionRepository)
+get_students = repository(StudentRepository)

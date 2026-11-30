@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from api.identity.application.auth_service import MongoAuthGateway
+from api.identity.infrastructure.auth_gateway import MongoAuthGateway
 from api.identity.domain.account import Profile
 from api.identity.domain.roles import UserRole
 from api.identity.infrastructure.passwords import (

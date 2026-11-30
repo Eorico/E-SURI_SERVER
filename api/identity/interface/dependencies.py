@@ -1,9 +1,8 @@
-"""Dependency wiring.
+"""How the identity context's services are built for a request.
 
-Every service is built here from repositories, so routes depend on an
-abstraction and never construct their own collaborators (DIP). Swapping a
-component — an in-memory object store for tests, a different scanner — means
-changing one provider.
+Each provider assembles a service from its repositories, so routes depend on
+the service and never construct collaborators themselves (dependency
+inversion). Swapping an implementation means changing one provider.
 """
 
 from __future__ import annotations
@@ -11,7 +10,9 @@ from __future__ import annotations
 from fastapi import Depends
 from pymongo.database import Database
 
-from api.identity.application.auth_service import AuthService, MongoAuthGateway
+from api.identity.application.auth_service import AuthService
+from api.identity.application.staff_service import StaffService
+from api.identity.infrastructure.auth_gateway import MongoAuthGateway
 from api.identity.infrastructure.profile_repository import (
     CoordinatorAssignmentRepository,
     ProfileRepository,
@@ -23,6 +24,9 @@ from api.school.infrastructure.school_repository import (
     SchoolRepository,
 )
 from api.shared.infrastructure.mongo import get_db
+from api.shared.interface.dependencies import repository
+
+get_profiles = repository(ProfileRepository)
 
 
 def get_auth_service(db: Database = Depends(get_db)) -> AuthService:
@@ -40,5 +44,10 @@ def get_auth_service(db: Database = Depends(get_db)) -> AuthService:
     )
 
 
-def get_profiles(db: Database = Depends(get_db)) -> ProfileRepository:
-    return ProfileRepository(db)
+def get_staff_service(db: Database = Depends(get_db)) -> StaffService:
+    return StaffService(
+        profiles=ProfileRepository(db),
+        learning_areas=LearningAreaRepository(db),
+        assignments=CoordinatorAssignmentRepository(db),
+        departments=DepartmentRepository(db),
+    )

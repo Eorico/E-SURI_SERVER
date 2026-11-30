@@ -12,7 +12,8 @@ from pydantic import Field, field_validator
 
 from api.assessment.domain.model import AssessmentType
 from api.school.domain.model import LearningArea
-from api.shared.domain.model import EmbeddedDoc, TimestampedDoc, unique_by
+from api.shared.domain.errors import ConflictError
+from api.shared.domain.model import EmbeddedDoc, TimestampedDoc, unique_by, utcnow
 
 
 class MasteryLevel(str, enum.Enum):
@@ -176,3 +177,21 @@ class ReportTemplate(TimestampedDoc):
     uploaded_by: uuid.UUID | None = None
     activated_at: datetime | None = None
     activated_by: uuid.UUID | None = None
+
+    @property
+    def is_active(self) -> bool:
+        return self.status is TemplateStatus.active
+
+    def activate(self, *, by: uuid.UUID) -> None:
+        """Make this the live template. Only one that proved itself may be."""
+        if not self.dry_run_passed:
+            raise ConflictError(
+                "This template did not pass its dry run, so it cannot be activated. "
+                "Review the notes, correct the workbook, and upload it again."
+            )
+        self.status = TemplateStatus.active
+        self.activated_at = utcnow()
+        self.activated_by = by
+
+    def archive(self) -> None:
+        self.status = TemplateStatus.archived

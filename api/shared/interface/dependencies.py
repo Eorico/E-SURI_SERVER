@@ -1,14 +1,15 @@
-"""Dependency wiring.
+"""Providers every context shares: storage, the audit trail, and `repository`.
 
-Every service is built here from repositories, so routes depend on an
-abstraction and never construct their own collaborators (DIP). Swapping a
-component — an in-memory object store for tests, a different scanner — means
-changing one provider.
+Each context's own `interface/dependencies.py` builds its services from
+repositories, so routes depend on a service and never construct their own
+collaborators (dependency inversion). Swapping a component - an in-memory
+object store for tests, a different scanner - means changing one provider.
 """
 
 from __future__ import annotations
 
 from functools import lru_cache
+from typing import Callable, TypeVar
 
 from fastapi import Depends
 from pymongo.database import Database
@@ -17,6 +18,22 @@ from api.shared.infrastructure.audit_repository import AuditRepository
 from api.shared.infrastructure.config import settings
 from api.shared.infrastructure.mongo import get_db
 from api.shared.infrastructure.storage import GridFsObjectStore, InMemoryObjectStore, StorageService
+
+R = TypeVar("R")
+
+
+def repository(repository_type: Callable[[Database], R]) -> Callable[..., R]:
+    """A request-scoped provider for one repository.
+
+    Written once here instead of a three-line `get_x` function per repository,
+    all of them identical but for the class they named.
+    """
+
+    def provide(db: Database = Depends(get_db)) -> R:
+        return repository_type(db)
+
+    provide.__name__ = f"get_{getattr(repository_type, '__name__', 'repository')}"
+    return provide
 
 
 @lru_cache
@@ -33,5 +50,4 @@ def get_storage() -> StorageService:
     return StorageService(store)
 
 
-def get_audit(db: Database = Depends(get_db)) -> AuditRepository:
-    return AuditRepository(db)
+get_audit = repository(AuditRepository)

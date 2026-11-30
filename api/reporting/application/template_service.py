@@ -16,18 +16,17 @@ import hashlib
 import io
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
 
 from openpyxl import load_workbook
 
 from api.reporting.domain.model import MappingSource, ReportTemplate, TemplateStatus
-from api.reporting.domain.template_mapping import TemplateMapping
 from api.reporting.infrastructure.ai_template_mapper import TemplateMapperService
 from api.reporting.infrastructure.eqwart_exporter import (
     EqwartExporter,
     EqwartSheetData,
     SectionColumn,
 )
+from api.reporting.infrastructure.template_mapping import TemplateMapping
 from api.reporting.infrastructure.template_repository import ReportTemplateRepository
 from api.shared.domain.errors import ConflictError, NotFoundError, ValidationError
 from api.shared.infrastructure.config import settings
@@ -222,27 +221,20 @@ class TemplateService:
     def activate(self, template_id: uuid.UUID, activated_by: uuid.UUID) -> ReportTemplate:
         """Make a draft the live template, archiving whatever it replaces."""
         template = self.get(template_id)
-
-        if template.status is TemplateStatus.active:
+        if template.is_active:
             return template
-        if not template.dry_run_passed:
-            raise ConflictError(
-                "This template did not pass its dry run, so it cannot be activated. "
-                "Review the notes, correct the workbook, and upload it again."
-            )
 
+        # Refused here, before anything else is archived, if it never proved itself.
+        template.activate(by=activated_by)
         for current in self.templates.active_for(template.school_year, template.grade_level):
-            self.templates.update(current, status=TemplateStatus.archived)
-
-        return self.templates.update(
-            template,
-            status=TemplateStatus.active,
-            activated_at=datetime.now(timezone.utc),
-            activated_by=activated_by,
-        )
+            current.archive()
+            self.templates.save(current)
+        return self.templates.save(template)
 
     def archive(self, template_id: uuid.UUID) -> ReportTemplate:
-        return self.templates.update(self.get(template_id), status=TemplateStatus.archived)
+        template = self.get(template_id)
+        template.archive()
+        return self.templates.save(template)
 
     def remap(self, template_id: uuid.UUID) -> ReportTemplate:
         """Re-run mapping on a stored template, e.g. after adding an API key."""

@@ -26,7 +26,7 @@ python -m pytest tests/ -k scanning     # by name
 | `Test_Reports` | The EQWART workbook's structure and the report endpoints |
 | `Test_Certificates` | Who is eligible for Completion or Participation, and who may release |
 | `Test_Templates` | Uploading the DepEd workbook, the dry run, and activating it |
-| `Test_Platform` | The things every feature sits on: indexes, repositories, the cache, logging, the request context and the rate limiter |
+| `Test_Platform` | The things every feature sits on: indexes, repositories, the cache, logging, the request context and the rate limiter - plus the design itself: layer rules, change tracking and the rules each entity enforces |
 | `Test_Smoke` | The whole stack over HTTP, in one request each |
 
 ## Fixtures

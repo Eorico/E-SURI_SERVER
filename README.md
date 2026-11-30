@@ -51,11 +51,20 @@ api/
 Dependencies point inward: `interface -> application -> domain`, and
 `infrastructure` implements what the application needs. A context may use
 another context's domain (a class has a teacher, so `school` reads `identity`),
-never the reverse direction through the layers.
+and `tests/Test_Platform/test_architecture.py` fails the build if a domain
+module imports a framework, a database driver or an outer layer.
 
+- **Rich entities.** An entity changes itself and refuses what its rules forbid
+  — `term.close(by=...)`, `submission.approve(by=...)`, `template.activate(...)`,
+  `account.record_failed_sign_in(...)`. It records which fields it changed, and
+  `repository.save(entity)` writes exactly those.
 - **Single responsibility.** Routes and controllers do HTTP only; services hold
-  the use cases; entities hold their own rules; repositories are the only
+  the use cases (`AuthService` proves who someone is, `StaffService` decides
+  their role); entities hold their own rules; repositories are the only
   database code.
+- **Ports and adapters.** `identity/application/ports.py` declares what sign-in
+  needs (`AuthGateway`); `identity/infrastructure/auth_gateway.py` implements it
+  on MongoDB, and the tests hand the service a stub instead.
 - **Open/closed.** `MongoRepository[T]` holds shared CRUD once and each
   repository adds only its own queries; new routers are registered in
   `routers.py` without touching the app factory; a new domain error is answered

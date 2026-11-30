@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, File, Form, UploadFile, status
 from api.identity.domain.permissions import Permission
 from api.identity.interface.security import Principal, Requires
 from api.reporting.application.template_service import TemplateService
-from api.reporting.domain.template_mapping import TemplateMapping
+from api.reporting.infrastructure.template_mapping import TemplateMapping
 from api.reporting.interface.dependencies import get_template_service
 from api.reporting.interface.schemas import (
     MappingOverrideIn,

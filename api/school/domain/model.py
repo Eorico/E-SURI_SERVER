@@ -11,7 +11,8 @@ from datetime import datetime
 from pydantic import Field
 
 from api.identity.domain.account import Profile
-from api.shared.domain.model import TimestampedDoc
+from api.shared.domain.errors import ConflictError
+from api.shared.domain.model import TimestampedDoc, utcnow
 
 
 class TermStatus(str, enum.Enum):
@@ -76,6 +77,37 @@ class Term(TimestampedDoc):
     @property
     def label(self) -> str:
         return f"Term {self.term_no} · {self.school_year}"
+
+    @property
+    def is_open(self) -> bool:
+        return self.status is TermStatus.open
+
+    @classmethod
+    def open_new(cls, *, school_id: uuid.UUID, school_year: str, term_no: int) -> "Term":
+        """A term opened now. Closing the one it replaces is the caller's job."""
+        return cls(
+            school_id=school_id,
+            school_year=school_year,
+            term_no=term_no,
+            status=TermStatus.open,
+            opened_at=utcnow(),
+        )
+
+    def close(self, *, by: uuid.UUID) -> None:
+        """End the cycle: nothing more is scanned into it."""
+        if not self.is_open:
+            raise ConflictError("That term is already closed.")
+        self.status = TermStatus.closed
+        self.closed_at = utcnow()
+        self.closed_by = by
+
+    def reopen(self) -> None:
+        """Undo a close - a term shut a day early, with a section unscanned."""
+        if self.is_open:
+            raise ConflictError("That term is already open.")
+        self.status = TermStatus.open
+        self.closed_at = None
+        self.closed_by = None
 
 
 class LearningArea(TimestampedDoc):

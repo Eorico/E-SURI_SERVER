@@ -9,20 +9,14 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
 
 from api.assessment.domain.model import AssessmentType
-from api.certificates.domain.model import (
-    REQUIRED_FOR_COMPLETION,
-    Certificate,
-    CertificateStatus,
-    CertificateType,
-)
+from api.certificates.domain.model import REQUIRED_FOR_COMPLETION, Certificate, CertificateType
 from api.certificates.infrastructure.certificate_repository import CertificateRepository
 from api.scanning.infrastructure.submission_repository import SubmissionRepository
 from api.school.domain.model import Student
 from api.school.infrastructure.class_repository import ClassRepository
-from api.shared.domain.errors import ConflictError, NotFoundError
+from api.shared.domain.errors import NotFoundError
 
 
 @dataclass(frozen=True)
@@ -95,33 +89,20 @@ class CertificateService:
         self, entry: Eligibility, class_id: uuid.UUID, issued_by: uuid.UUID
     ) -> Certificate:
         existing = self.certificates.for_student(entry.student.id, class_id)
-        now = datetime.now(timezone.utc)
-
+        certificate = existing or Certificate(
+            student_id=entry.student.id, class_id=class_id, type=entry.eligible_type
+        )
+        certificate.release(entry.eligible_type, by=issued_by)
         if existing is None:
-            certificate = self.certificates.add(
-                Certificate(
-                    student_id=entry.student.id,
-                    class_id=class_id,
-                    type=entry.eligible_type,
-                    status=CertificateStatus.released,
-                    issued_by=issued_by,
-                    issued_at=now,
-                )
-            )
+            self.certificates.add(certificate)
         else:
-            certificate = self.certificates.update(
-                existing,
-                type=entry.eligible_type,
-                status=CertificateStatus.released,
-                issued_by=issued_by,
-                issued_at=now,
-            )
+            self.certificates.save(certificate)
 
         if self.renderer is not None and self.storage is not None:
             pdf = self.renderer.render(
                 student_name=entry.student.full_name,
                 cert_type=entry.eligible_type.value,
-                issued_on=now.date().isoformat(),
+                issued_on=certificate.issued_at.date().isoformat(),
             )
             path = self.storage.upload_certificate(
                 class_id=class_id, certificate_id=certificate.id, data=pdf
@@ -134,6 +115,5 @@ class CertificateService:
         certificate = self.certificates.get(certificate_id)
         if certificate is None:
             raise NotFoundError("That certificate does not exist.")
-        if certificate.status is CertificateStatus.revoked:
-            raise ConflictError("That certificate is already revoked.")
-        return self.certificates.update(certificate, status=CertificateStatus.revoked)
+        certificate.revoke()
+        return self.certificates.save(certificate)

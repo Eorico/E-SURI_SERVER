@@ -18,7 +18,8 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 
-from api.identity.application.auth_service import AuthService, AuthSession, AuthUser
+from api.identity.application.auth_service import AuthService
+from api.identity.application.ports import AuthSession, AuthUser
 from api.identity.domain.roles import UserRole
 from api.identity.interface.dependencies import get_auth_service
 from api.main import app

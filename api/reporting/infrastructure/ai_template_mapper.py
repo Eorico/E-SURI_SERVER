@@ -21,8 +21,8 @@ from typing import Any, Protocol
 
 from openpyxl.workbook.workbook import Workbook
 
-from api.reporting.domain.template_mapping import SheetMapping, TemplateMapping
 from api.reporting.infrastructure.template_analyzer import HeuristicAnalyzer, build_digest
+from api.reporting.infrastructure.template_mapping import SheetMapping, TemplateMapping
 from api.shared.infrastructure.config import settings
 from api.shared.infrastructure.logging import get_logger
 

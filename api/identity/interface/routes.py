@@ -18,11 +18,13 @@ import uuid
 from fastapi import APIRouter, Depends, File, Request, UploadFile, status
 from fastapi.security import HTTPAuthorizationCredentials
 
-from api.identity.application.auth_service import AuthService, AuthSession
+from api.identity.application.auth_service import AuthService
+from api.identity.application.ports import AuthSession
+from api.identity.application.staff_service import StaffService
 from api.identity.domain.permissions import Permission
 from api.identity.domain.roles import AdminType, UserRole
 from api.identity.infrastructure.profile_repository import ProfileRepository
-from api.identity.interface.dependencies import get_auth_service, get_profiles
+from api.identity.interface.dependencies import get_auth_service, get_profiles, get_staff_service
 from api.identity.interface.schemas import (
     LoginRequest,
     PasswordResetConfirm,
@@ -334,7 +336,7 @@ def assign_role(
     admin_type: AdminType | None = None,
     department_id: uuid.UUID | None = None,
     _: Principal = Depends(Requires(Permission.ROLE_ASSIGN)),
-    service: AuthService = Depends(get_auth_service),
+    service: StaffService = Depends(get_staff_service),
 ) -> ProfileOut:
     """Administrator action: promote a colleague and scope them if needed.
 

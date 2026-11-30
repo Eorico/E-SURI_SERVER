@@ -17,7 +17,11 @@ from dataclasses import dataclass, field
 from openpyxl import load_workbook
 from openpyxl.worksheet.worksheet import Worksheet
 
-from api.reporting.domain.template_mapping import MappingError, SheetMapping, TemplateMapping
+from api.reporting.infrastructure.template_mapping import (
+    MappingError,
+    SheetMapping,
+    TemplateMapping,
+)
 
 
 def set_cell(sheet: Worksheet, coordinate: str, value) -> None:

@@ -1,8 +1,7 @@
-"""Dependency wiring.
+"""How the assessment context's services and repositories are built for a request.
 
-Every service is built here from repositories, so routes depend on an
-abstraction and never construct their own collaborators (DIP). Swapping a
-component — an in-memory object store for tests, a different scanner — means
+Routes depend on what these return and never construct collaborators
+themselves (dependency inversion), so swapping an implementation means
 changing one provider.
 """
 
@@ -19,6 +18,7 @@ from api.assessment.infrastructure.assessment_repository import (
 )
 from api.school.infrastructure.class_repository import ClassRepository
 from api.shared.infrastructure.mongo import get_db
+from api.shared.interface.dependencies import repository
 
 
 def get_assessment_service(db: Database = Depends(get_db)) -> AssessmentService:
@@ -29,5 +29,4 @@ def get_assessment_service(db: Database = Depends(get_db)) -> AssessmentService:
     )
 
 
-def get_answer_sheets(db: Database = Depends(get_db)) -> AnswerSheetRepository:
-    return AnswerSheetRepository(db)
+get_answer_sheets = repository(AnswerSheetRepository)

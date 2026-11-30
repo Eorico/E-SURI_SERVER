@@ -43,7 +43,9 @@ from api.school.infrastructure.school_repository import (
     LearningAreaRepository,
     SchoolRepository,
 )
-from api.identity.application.auth_service import AuthService, MongoAuthGateway
+from api.identity.application.auth_service import AuthService
+from api.identity.application.staff_service import StaffService
+from api.identity.infrastructure.auth_gateway import MongoAuthGateway
 
 MIN_PASSWORD = 12
 
@@ -140,7 +142,12 @@ def main() -> int:
 
         # The kind goes in with the promotion: an administrator without one
         # is refused, so there is no in-between state to pass through.
-        service.assign_role(
+        StaffService(
+            profiles=profiles,
+            learning_areas=LearningAreaRepository(db),
+            assignments=CoordinatorAssignmentRepository(db),
+            departments=DepartmentRepository(db),
+        ).assign_role(
             user_id=existing.id,
             role=UserRole.administrator,
             admin_type=admin_type,

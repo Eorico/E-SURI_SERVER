@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import secrets
 import uuid
+from datetime import date
 
-from api.identity.domain.roles import UserRole
-from api.identity.interface.security import Principal
+from api.school.domain import access
+from api.school.domain.access import Viewer
 from api.school.domain.model import Class, Enrollment, EnrollmentStatus, Section, Student
 from api.school.infrastructure.class_repository import ClassRepository
 from api.school.infrastructure.school_repository import (
@@ -47,50 +48,40 @@ class ClassService:
         self.schools = schools
 
     # --- reads ------------------------------------------------------------
-    def visible_to(self, principal: Principal) -> list[Class]:
+    def visible_to(self, principal: Viewer) -> list[Class]:
         """Teachers see their own classes; coordinators their learning area;
         administrators everything."""
-        if principal.role is UserRole.administrator:
+        if access.sees_every_class(principal):
             return self.classes.all_full()
-        if principal.role is UserRole.subject_coordinator and principal.learning_area_id:
-            return self.classes.by_learning_area(
-                principal.learning_area_id, self._school_year(principal)
-            )
+        area = access.coordinated_area(principal)
+        if area is not None:
+            return self.classes.by_learning_area(area, self._school_year())
         return self.classes.by_teacher(principal.id)
 
-    def get_for(self, principal: Principal, class_id: uuid.UUID) -> Class:
+    def get_for(self, principal: Viewer, class_id: uuid.UUID) -> Class:
         record = self.classes.get_full(class_id)
         if record is None:
             raise NotFoundError("That class does not exist.")
         self.assert_can_view(principal, record)
         return record
 
-    def assert_can_view(self, principal: Principal, record: Class) -> None:
-        if principal.role is UserRole.administrator:
-            return
-        if record.teacher_id == principal.id:
-            return
-        if (
-            principal.role is UserRole.subject_coordinator
-            and principal.learning_area_id == record.learning_area_id
-        ):
-            return
-        raise PermissionDeniedError("This class belongs to another teacher.")
+    def assert_can_view(self, principal: Viewer, record: Class) -> None:
+        if not access.can_view(principal, record):
+            raise PermissionDeniedError("This class belongs to another teacher.")
 
-    def assert_can_edit(self, principal: Principal, record: Class) -> None:
+    def assert_can_edit(self, principal: Viewer, record: Class) -> None:
         """Only the owning teacher — or an administrator — may change a class."""
-        if principal.role is UserRole.administrator or record.teacher_id == principal.id:
-            return
-        raise PermissionDeniedError("Only the subject teacher can change this class.")
+        if not access.can_edit(principal, record):
+            raise PermissionDeniedError("Only the subject teacher can change this class.")
 
-    def roster(self, principal: Principal, class_id: uuid.UUID) -> list[Student]:
+    def roster(self, principal: Viewer, class_id: uuid.UUID) -> list[Student]:
         self.get_for(principal, class_id)
         return self.classes.roster(class_id)
 
     # --- writes -----------------------------------------------------------
     def create(
         self,
-        principal: Principal,
+        principal: Viewer,
         *,
         section_id: uuid.UUID,
         learning_area_id: uuid.UUID,
@@ -132,7 +123,7 @@ class ClassService:
         return term.id if term else None
 
     def enroll(
-        self, principal: Principal, class_id: uuid.UUID, student_ids: list[uuid.UUID]
+        self, principal: Viewer, class_id: uuid.UUID, student_ids: list[uuid.UUID]
     ) -> list[Enrollment]:
         """Enrol learners into the class's section, skipping anyone already there."""
         record = self.classes.get_full(class_id)
@@ -168,18 +159,11 @@ class ClassService:
         raise ConflictError("Could not allocate a unique class code. Try again.")
 
     @staticmethod
-    def _school_year(principal: Principal) -> str:
-        school = principal.profile.school_id
-        # The school year lives on the school row; callers that need a different
-        # year pass it explicitly. Falling back keeps coordinators working when
-        # the profile has no school attached yet.
-        return getattr(principal.profile, "school_year", None) or _current_school_year(school)
+    def _school_year() -> str:
+        """The school year a coordinator's class list is drawn from: the current one.
 
-
-def _current_school_year(_school_id: uuid.UUID | None) -> str:
-    """Placeholder until a school is attached; overridden by the school record."""
-    from datetime import date
-
-    today = date.today()
-    start = today.year if today.month >= 6 else today.year - 1
-    return f"{start}-{start + 1}"
+        A school year starts in June, so May still belongs to the year before.
+        """
+        today = date.today()
+        start = today.year if today.month >= 6 else today.year - 1
+        return f"{start}-{start + 1}"

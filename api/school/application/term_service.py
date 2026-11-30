@@ -9,9 +9,8 @@ from __future__ import annotations
 
 import re
 import uuid
-from datetime import datetime, timezone
 
-from api.school.domain.model import Term, TermStatus
+from api.school.domain.model import Term
 from api.school.infrastructure.class_repository import ClassRepository
 from api.school.infrastructure.school_repository import SchoolRepository
 from api.school.infrastructure.term_repository import TermRepository
@@ -122,42 +121,25 @@ class TermService:
         if self.terms.by_year_and_number(school_id, year, term_no) is not None:
             raise ConflictError(f"Term {term_no} of {year} already exists.")
 
-        now = datetime.now(timezone.utc)
         previous = self.terms.active(school_id)
         if previous is not None:
-            self.terms.update(
-                previous, status=TermStatus.closed, closed_at=now, closed_by=opened_by
-            )
+            previous.close(by=opened_by)
+            self.terms.save(previous)
             logger.info(
                 "term_closed_on_open",
                 extra={"term_id": str(previous.id), "label": previous.label},
             )
 
-        term = self.terms.add(
-            Term(
-                school_id=school_id,
-                school_year=year,
-                term_no=term_no,
-                status=TermStatus.open,
-                opened_at=now,
-            )
-        )
+        term = self.terms.add(Term.open_new(school_id=school_id, school_year=year, term_no=term_no))
         logger.info("term_opened", extra={"term_id": str(term.id), "label": term.label})
         return term
 
     def close_term(self, *, term_id: uuid.UUID, closed_by: uuid.UUID) -> Term:
         term = self.get(term_id)
-        if term.status is TermStatus.closed:
-            raise ConflictError("That term is already closed.")
-
-        closed = self.terms.update(
-            term,
-            status=TermStatus.closed,
-            closed_at=datetime.now(timezone.utc),
-            closed_by=closed_by,
-        )
+        term.close(by=closed_by)
+        self.terms.save(term)
         logger.info("term_closed", extra={"term_id": str(term.id), "label": term.label})
-        return closed
+        return term
 
     def reopen_term(self, *, term_id: uuid.UUID, reopened_by: uuid.UUID) -> Term:
         """Undo a close.
@@ -167,21 +149,16 @@ class TermService:
         reason `open_term` does it.
         """
         term = self.get(term_id)
-        if term.status is TermStatus.open:
-            raise ConflictError("That term is already open.")
+        term.reopen()
 
         current = self.terms.active(term.school_id)
         if current is not None and current.id != term.id:
-            self.terms.update(
-                current,
-                status=TermStatus.closed,
-                closed_at=datetime.now(timezone.utc),
-                closed_by=reopened_by,
-            )
+            current.close(by=reopened_by)
+            self.terms.save(current)
 
-        reopened = self.terms.update(term, status=TermStatus.open, closed_at=None, closed_by=None)
+        self.terms.save(term)
         logger.info("term_reopened", extra={"term_id": str(term.id), "label": term.label})
-        return reopened
+        return term
 
     def class_counts(self, term_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
         """How many classes each term holds.

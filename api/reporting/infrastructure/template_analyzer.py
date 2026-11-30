@@ -21,7 +21,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.workbook.workbook import Workbook
 from openpyxl.worksheet.worksheet import Worksheet
 
-from api.reporting.domain.template_mapping import SheetMapping, TemplateMapping
+from api.reporting.infrastructure.template_mapping import SheetMapping, TemplateMapping
 
 #: Cap the digest so a hostile or enormous workbook cannot blow up a prompt.
 MAX_LABELS_PER_SHEET = 400

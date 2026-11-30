@@ -17,7 +17,8 @@ import uuid
 
 import pytest
 
-from api.identity.application.auth_service import AuthService, MongoAuthGateway
+from api.identity.application.auth_service import AuthService
+from api.identity.infrastructure.auth_gateway import MongoAuthGateway
 from api.identity.domain.account import Profile
 from api.identity.domain.roles import AdminType, UserRole
 from api.identity.domain.session import PURPOSE_RESET, PURPOSE_SIGNUP
@@ -322,10 +323,15 @@ class TestSignIn:
 
     def test_a_deactivated_account_gets_no_session(self, service):
         """The school's own notion of active staff, on top of the password."""
+        from api.identity.application.staff_service import StaffService
         from api.shared.domain.errors import PermissionDeniedError
 
         profile = register(service, require_confirmation=False)
-        service.set_active(profile.id, False)
+        StaffService(
+            profiles=service.profiles,
+            learning_areas=service.learning_areas,
+            assignments=service.assignments,
+        ).set_active(profile.id, False)
 
         with pytest.raises(PermissionDeniedError):
             service.sign_in(email=EMAIL, password=PASSWORD)

@@ -11,7 +11,8 @@ from pydantic import Field, field_validator
 
 from api.assessment.domain.model import Assessment
 from api.school.domain.model import Student
-from api.shared.domain.model import EmbeddedDoc, TimestampedDoc, unique_by
+from api.shared.domain.errors import ConflictError
+from api.shared.domain.model import EmbeddedDoc, TimestampedDoc, unique_by, utcnow
 
 
 class SubmissionStatus(str, enum.Enum):
@@ -75,3 +76,38 @@ class Submission(TimestampedDoc):
     @classmethod
     def _one_response_per_item(cls, value):
         return unique_by(value, "item_no", "response item number")
+
+    def record_scan(self, *, image_path: str, score: int, flagged: int, by: uuid.UUID) -> None:
+        """A sheet has been read: keep the image and mark it."""
+        self.image_path = image_path
+        self.scanned_at = utcnow()
+        self.scanned_by = by
+        self.mark(score=score, flagged=flagged, by=by)
+
+    def mark(self, *, score: int, flagged: int, by: uuid.UUID) -> None:
+        """Record a score.
+
+        A paper with nothing flagged is approved on the spot; one with a blank
+        or a double-shaded item waits in `review` for a teacher, because only
+        approved papers feed the statistics.
+        """
+        self.score = score
+        self.flagged_count = flagged
+        if flagged:
+            self.status = SubmissionStatus.review
+            self.approved_at = None
+            self.approved_by = None
+        else:
+            self._approve(by)
+
+    def approve(self, *, by: uuid.UUID) -> None:
+        """A teacher accepts the paper as read, flags and all."""
+        if self.status is SubmissionStatus.missing:
+            raise ConflictError("That paper has not been scanned yet.")
+        self.flagged_count = 0
+        self._approve(by)
+
+    def _approve(self, by: uuid.UUID) -> None:
+        self.status = SubmissionStatus.approved
+        self.approved_at = utcnow()
+        self.approved_by = by

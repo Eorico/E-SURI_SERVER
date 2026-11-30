@@ -48,6 +48,7 @@ class Repository(Protocol[T]):
     def get(self, id: Any) -> T | None: ...
     def list(self, **filters: Any) -> list[T]: ...
     def add(self, obj: T) -> T: ...
+    def save(self, obj: T) -> T: ...
     def delete(self, obj: T) -> None: ...
 
 
@@ -215,6 +216,7 @@ class MongoRepository(Generic[T]):
     # to invalidate cannot, because there is nowhere to forget it.
     def add(self, obj: T) -> T:
         self.collection.insert_one(obj.to_bson())
+        obj.mark_saved()
         self._invalidate()
         return obj
 
@@ -229,6 +231,8 @@ class MongoRepository(Generic[T]):
         items = list(objs)
         if items:
             self.collection.insert_many([obj.to_bson() for obj in items], ordered=False)
+            for obj in items:
+                obj.mark_saved()
             self._invalidate()
         return items
 
@@ -246,28 +250,38 @@ class MongoRepository(Generic[T]):
         found = self.other(collection).find(query, projection={"_id": 1})
         return [as_uuid(document["_id"]) for document in found]
 
-    def update(self, obj: T, **changes: Any) -> T:
-        """Apply changes to the document in memory and in the database.
+    def save(self, obj: T) -> T:
+        """Write whatever the entity changed about itself since it was loaded.
+
+        The counterpart to a rich entity: `term.close(by=...)` changes the
+        term, `terms.save(term)` stores exactly those fields - through the
+        document's own encoding, so a field stored differently from how it is
+        held (a role, a derived key) is written correctly.
 
         `updated_at` is maintained here because the SQL column did it with
         `onupdate=func.now()`, and losing it would quietly break every "last
         changed" column in the UI.
         """
-        for field, value in changes.items():
-            setattr(obj, field, value)
+        changed = obj.pending_changes
+        if not changed:
+            return obj
 
-        # Through the document's own encoding, so a field stored differently
-        # from how it is held - a role, a derived key - is written correctly.
-        payload = obj.changes_payload(changes)
+        payload = obj.changes_payload(changed)
         if hasattr(obj, "updated_at"):
             stamped = datetime.now(timezone.utc)
-            obj.updated_at = stamped
+            object.__setattr__(obj, "updated_at", stamped)
             payload["updated_at"] = stamped
 
-        if payload:
-            self.collection.update_one({"_id": obj.id}, {"$set": payload})
-            self._invalidate()
+        self.collection.update_one({"_id": obj.id}, {"$set": payload})
+        obj.mark_saved()
+        self._invalidate()
         return obj
+
+    def update(self, obj: T, **changes: Any) -> T:
+        """Set some fields and save them - for a change with no rule behind it."""
+        for field, value in changes.items():
+            setattr(obj, field, value)
+        return self.save(obj)
 
     def replace(self, obj: T) -> T:
         """Write the whole document back.

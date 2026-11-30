@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from api.reporting.infrastructure.eqwart_exporter import set_cell
 from api.reporting.infrastructure.template_analyzer import HeuristicAnalyzer
-from api.reporting.domain.template_mapping import SheetMapping
+from api.reporting.infrastructure.template_mapping import SheetMapping
 
 
 def blank_sheet(sheet, plan: SheetMapping) -> dict[str, int]:

@@ -140,7 +140,8 @@ class TestAdministratorRegistration:
             LearningAreaRepository,
             SchoolRepository,
         )
-        from api.identity.application.auth_service import AuthService, MongoAuthGateway
+        from api.identity.application.auth_service import AuthService
+        from api.identity.infrastructure.auth_gateway import MongoAuthGateway
         from api.shared.infrastructure.mail import NullMailer
 
         profiles = ProfileRepository(db)

@@ -33,7 +33,7 @@ import uuid
 from datetime import date, datetime, timezone
 from typing import Any, ClassVar, Iterable
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 
 def utcnow() -> datetime:
@@ -103,6 +103,28 @@ class Doc(BaseModel):
             names.update(self.derived_fields.get(field, ()))
         stored = self.to_changes()
         return {name: stored[name] for name in names if name in stored}
+
+    # --- change tracking --------------------------------------------------
+    #
+    # An entity changes itself - `term.close(by=...)`, `submission.approve(...)`
+    # - and the repository's `save` writes exactly the fields it changed. That
+    # is what lets the rules live on the entity rather than in whichever
+    # service happens to set the fields, without the service having to list
+    # them a second time for the database.
+    _changed: set[str] = PrivateAttr(default_factory=set)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        super().__setattr__(name, value)
+        if name in type(self).model_fields:
+            self._changed.add(name)
+
+    @property
+    def pending_changes(self) -> frozenset[str]:
+        """Fields set since the entity was read, built or last saved."""
+        return frozenset(self._changed)
+
+    def mark_saved(self) -> None:
+        self._changed.clear()
 
 
 class TimestampedDoc(Doc):
