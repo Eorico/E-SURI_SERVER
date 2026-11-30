@@ -50,7 +50,12 @@ class ProfileRepository(MongoRepository[Profile]):
         return self.first(email=email.lower())
 
     def by_username(self, username: str) -> Profile | None:
-        return self.first(username=username.lower())
+        """Case-insensitive, via the stored key.
+
+        Signing in as "Admin_Eorico", "admin_eorico" or "ADMIN_EORICO" must
+        reach the same account; only the display form keeps its case.
+        """
+        return self.first(username_key=username.strip().lower())
 
     def by_role(self, role: UserRole) -> list[Profile]:
         return self.list(role=role)

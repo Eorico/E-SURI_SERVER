@@ -22,7 +22,7 @@ from api.repositories.class_repository import ClassRepository
 from api.repositories.student_repository import StudentRepository
 from api.repositories.submission_repository import ResponseRepository, SubmissionRepository
 from api.services.assessment_service import AssessmentService
-from utils.omr.scanner import ScanResult, Scanner
+from utils.omr.scanner import ScanResult, Scanner, SheetNotFoundError
 from utils.omr.sheet_layout import SheetLayout
 
 
@@ -80,7 +80,18 @@ class ScanService:
             )
 
         layout = SheetLayout.for_item_count(assessment.item_count, assessment.options)
-        result = self.scanner.scan(image_bytes, layout)
+
+        # The scanner raises `SheetNotFoundError` for everything a camera can
+        # hand it that is not a readable sheet: an empty file, a photo that is
+        # not an image at all, a sheet whose corner marks are out of frame.
+        # It lives in `utils`, which knows nothing about HTTP, so it is
+        # translated here - the layer where the optics meet the API. Without
+        # this the commonest failure in the system, a blurry photo, reaches
+        # the teacher as a 500 and a stack trace.
+        try:
+            result = self.scanner.scan(image_bytes, layout)
+        except SheetNotFoundError as exc:
+            raise ValidationError(str(exc)) from exc
         self._guard_sheet_matches(assessment, result)
 
         student = self._resolve_student(assessment, result)

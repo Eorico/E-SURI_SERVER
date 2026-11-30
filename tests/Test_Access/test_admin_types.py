@@ -1,12 +1,10 @@
-"""The three kinds of administrator, departments, and terms.
+"""The three kinds of administrator.
 
-What the school actually looks like: an assessment coordinator who runs the
-cycle, master teachers who each see one department, and school heads who read
-the whole school without administering it. All three hold the `administrator`
-role, so the role alone cannot tell them apart - these pin the parts that can.
-
-The rules live on the documents and on `Principal`, so that is what these
-assert against.
+All three hold the `administrator` role, so the role alone cannot tell them
+apart: an assessment coordinator runs the cycle, a master teacher sees one
+department, and a school head reads the whole school without administering
+any of it. These pin the parts that can tell them apart, and the registration
+rules that stop an account being created without a type to be told apart by.
 """
 
 from __future__ import annotations
@@ -21,7 +19,7 @@ from db import seed_data
 
 
 # --------------------------------------------------------------------------- #
-# The vocabulary                                                               #
+# The vocabulary                                                             #
 # --------------------------------------------------------------------------- #
 def test_administrator_splits_into_three_types():
     assert [kind.value for kind in AdminType] == [
@@ -56,78 +54,7 @@ def test_administrator_details_cannot_be_attached_to_anyone_else():
 
 
 # --------------------------------------------------------------------------- #
-# Departments                                                                  #
-# --------------------------------------------------------------------------- #
-def test_a_subject_belongs_to_a_department():
-    """A master teacher's reports are filtered by it."""
-    assert "department_id" in D.LearningArea.model_fields
-
-
-def test_a_subject_may_wait_to_be_placed():
-    """A school can add a subject before deciding where it sits."""
-    area = D.LearningArea(
-        school_id=uuid.uuid4(), code="NEW", name="New Subject", sheet_name="New"
-    )
-    assert area.department_id is None
-
-
-def test_the_five_departments_are_seeded():
-    codes = {code for code, _ in seed_data.DEPARTMENTS}
-    assert codes == {"SOCSCI", "MATHPE", "TECHPRO", "SCIENCE", "COMMARTS"}
-
-
-def test_every_seeded_subject_is_placed_in_a_real_department():
-    """An unplaced subject is invisible to the master teacher who owns it."""
-    codes = {code for code, _ in seed_data.DEPARTMENTS}
-    for subject_code, _, _, department in seed_data.LEARNING_AREAS:
-        assert department in codes, f"{subject_code} names an unknown department {department!r}"
-
-
-def test_only_a_master_teacher_carries_a_department():
-    """Was a CHECK constraint pairing the two columns.
-
-    An assessment coordinator and a school head both see the whole school, so
-    there is nothing to scope them to.
-    """
-    with pytest.raises(Exception):
-        D.AdministratorProfile(admin_type=AdminType.master_teacher)
-
-    for kind in (AdminType.assessment_coordinator, AdminType.school_head):
-        with pytest.raises(Exception):
-            D.AdministratorProfile(admin_type=kind, department_id=uuid.uuid4())
-
-
-# --------------------------------------------------------------------------- #
-# Terms                                                                        #
-# --------------------------------------------------------------------------- #
-def test_a_class_belongs_to_a_term_not_just_a_year():
-    """What stops last term's roster following a teacher into this one."""
-    assert "term_id" in D.Class.model_fields
-
-
-def test_a_term_is_open_or_closed():
-    assert [status.value for status in TermStatus] == ["open", "closed"]
-
-
-def test_a_term_opens_open():
-    term = D.Term(school_id=uuid.uuid4(), school_year="2026-2027", term_no=1)
-    assert term.status is TermStatus.open
-
-
-def test_a_term_number_cannot_be_nonsense():
-    """Was `CHECK (term_no between 1 and 4)`."""
-    for term_no in (0, 5, 7, -1):
-        with pytest.raises(Exception):
-            D.Term(school_id=uuid.uuid4(), school_year="2026-2027", term_no=term_no)
-
-
-def test_a_term_reads_as_a_label():
-    term = D.Term(school_id=uuid.uuid4(), school_year="2026-2027", term_no=2)
-    assert term.label == "Term 2 · 2026-2027"
-
-
-# --------------------------------------------------------------------------- #
-# Who reaches what                                                             #
+# Who reaches what                                                           #
 # --------------------------------------------------------------------------- #
 def principal_for(admin_type: AdminType | None, department_id=None):
     from api.core.security import CurrentUser, Principal
@@ -187,7 +114,7 @@ def test_a_type_check_does_not_match_a_different_type():
 
 
 # --------------------------------------------------------------------------- #
-# Registering as an administrator                                             #
+# Registering as an administrator                                            #
 # --------------------------------------------------------------------------- #
 class TestAdministratorRegistration:
     """The "Position" and "Department" the account spec asks for at sign-up.

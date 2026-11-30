@@ -7,7 +7,8 @@ import uuid
 from fastapi import APIRouter, Depends, Response, status
 
 from api.controllers.workspace_controller import AssessmentController
-from api.core.security import Principal, require_teacher
+from api.core.permissions import Permission
+from api.core.security import Principal, Requires
 from api.deps import get_assessment_service, get_class_service, get_students
 from api.repositories.student_repository import StudentRepository
 from api.services.assessment_service import AssessmentService
@@ -35,7 +36,7 @@ def controller(
 @router.get("/classes/{class_id}/assessments", response_model=list[AssessmentOut])
 def list_for_class(
     class_id: uuid.UUID,
-    principal: Principal = Depends(require_teacher),
+    principal: Principal = Depends(Requires(Permission.ASSESSMENT_READ)),
     ctrl: AssessmentController = Depends(controller),
 ) -> list[AssessmentOut]:
     return ctrl.list_for_class(principal, class_id)
@@ -44,7 +45,7 @@ def list_for_class(
 @router.post("/assessments", response_model=AssessmentOut, status_code=status.HTTP_201_CREATED)
 def create(
     payload: AssessmentCreate,
-    principal: Principal = Depends(require_teacher),
+    principal: Principal = Depends(Requires(Permission.ASSESSMENT_MANAGE)),
     ctrl: AssessmentController = Depends(controller),
 ) -> AssessmentOut:
     return ctrl.create(principal, payload)
@@ -53,7 +54,7 @@ def create(
 @router.get("/assessments/{assessment_id}", response_model=AssessmentOut)
 def get(
     assessment_id: uuid.UUID,
-    principal: Principal = Depends(require_teacher),
+    principal: Principal = Depends(Requires(Permission.ASSESSMENT_READ)),
     ctrl: AssessmentController = Depends(controller),
 ) -> AssessmentOut:
     return ctrl.get(principal, assessment_id)
@@ -62,7 +63,7 @@ def get(
 @router.get("/assessments/{assessment_id}/answer-key", response_model=list[AnswerKeyOut])
 def get_answer_key(
     assessment_id: uuid.UUID,
-    principal: Principal = Depends(require_teacher),
+    principal: Principal = Depends(Requires(Permission.ASSESSMENT_READ)),
     ctrl: AssessmentController = Depends(controller),
 ) -> list[AnswerKeyOut]:
     return ctrl.get_answer_key(principal, assessment_id)
@@ -72,7 +73,7 @@ def get_answer_key(
 def set_answer_key(
     assessment_id: uuid.UUID,
     payload: AnswerKeyUpsert,
-    principal: Principal = Depends(require_teacher),
+    principal: Principal = Depends(Requires(Permission.ASSESSMENT_MANAGE)),
     ctrl: AssessmentController = Depends(controller),
 ) -> list[AnswerKeyOut]:
     return ctrl.set_answer_key(principal, assessment_id, payload)
@@ -86,7 +87,7 @@ def set_answer_key(
 def sheets(
     assessment_id: uuid.UUID,
     payload: SheetRequest,
-    principal: Principal = Depends(require_teacher),
+    principal: Principal = Depends(Requires(Permission.ASSESSMENT_MANAGE)),
     service: AssessmentService = Depends(get_assessment_service),
     classes: ClassService = Depends(get_class_service),
     students: StudentRepository = Depends(get_students),

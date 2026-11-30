@@ -20,12 +20,14 @@ from api.routes import (
     reports,
     scans,
     templates,
+    terms,
 )
 
 ROUTERS: tuple[APIRouter, ...] = (
     health.router,
     auth.router,
     classes.router,
+    terms.router,
     assessments.router,
     scans.router,
     analysis.router,

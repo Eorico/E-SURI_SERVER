@@ -23,7 +23,10 @@ from api.core.indexes import SCHEMA, ensure_indexes, index_report
 from api.models.documents import COLLECTIONS
 from db import seed_data
 
-BACKEND = Path(__file__).resolve().parent.parent
+#: tests/Test_Platform/<file> -> backend/. Three parents, not two:
+#: the suite is grouped by feature now, so every test file sits one
+#: folder deeper than it used to.
+BACKEND = Path(__file__).resolve().parents[2]
 
 
 # --------------------------------------------------------------------------- #
@@ -45,7 +48,7 @@ REQUIRED_UNIQUE_INDEXES: tuple[tuple[str, str], ...] = (
     ("terms", "uq_terms_school_year_no"),
     ("learning_areas", "uq_learning_areas_school_code"),
     ("sections", "uq_sections_school_name_year"),
-    ("users", "uq_users_username"),
+    ("users", "uq_users_username_key"),
     ("users", "uq_users_email"),
     ("students", "uq_students_school_student_no"),
     ("enrollments", "uq_enrollments_student_section"),
@@ -94,7 +97,7 @@ def test_the_two_optional_unique_fields_use_a_partial_index():
         if spec.collection != "users":
             continue
         for index in spec.indexes:
-            if index.document["name"] in ("uq_users_username", "uq_users_email"):
+            if index.document["name"] in ("uq_users_username_key", "uq_users_email"):
                 assert "partialFilterExpression" in index.document, (
                     f"{index.document['name']} must be partial or it admits only "
                     f"one document without the field"

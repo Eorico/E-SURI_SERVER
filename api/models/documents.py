@@ -362,11 +362,25 @@ class Profile(TimestampedDoc):
     middle_initial: str | None = None
     #: DepEd's "name extension": Jr., Sr., III. Most staff have none.
     suffix: str | None = None
+    #: Stored exactly as the person typed it, because it is shown back to them
+    #: and "Admin_Eorico" is not "admin_eorico" to the person who chose it.
     username: str | None = None
+    #: The lowercase form, carrying the unique index and every lookup.
+    #:
+    #: Two fields rather than a case-insensitive collation on the index: a
+    #: collation only applies when the query repeats it, so one `find` that
+    #: forgot would silently miss, and mongomock - which the tests run on -
+    #: does not implement collation at all. A derived key behaves the same
+    #: everywhere and is visible in the document.
+    username_key: str | None = None
     email: str | None = None
     phone: str | None = None
     is_active: bool = True
     school_id: uuid.UUID | None = None
+    #: Where the profile photo is stored, not a link to it. A signed URL
+    #: lives about an hour, so one written here would be dead by the next
+    #: sign-in; the route signs a fresh one on every response.
+    avatar_path: str | None = None
 
     #: Argon2id. Excluded from `model_dump` by default would be wrong - it has
     #: to be stored - so it is the DTOs that leave it out, as they always did.
@@ -380,6 +394,43 @@ class Profile(TimestampedDoc):
     #: being ground at from many of them.
     failed_sign_ins: int = 0
     locked_until: datetime | None = None
+
+    @model_validator(mode="after")
+    def _administrator_has_a_kind(self) -> "Profile":
+        """An administrator is always one of the three kinds.
+
+        Assessment coordinator, master teacher or school head - the kind is
+        what decides their permissions and their workspace, so an
+        administrator without one can sign in and do nothing. The services
+        refuse to create one; this refuses to *store* one, which also covers
+        a path nobody has written yet.
+
+        A model validator rather than a field validator: a field validator
+        never runs for a field that was left at its default, and "left at its
+        default" is exactly the case being refused.
+        """
+        if self.role is UserRole.administrator and (
+            self.administrator_profile is None or self.administrator_profile.admin_type is None
+        ):
+            raise ValueError(
+                "An administrator must be an assessment coordinator, a master teacher "
+                "or a school head."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _derive_username_key(self) -> "Profile":
+        """Keep `username_key` in step with `username`, always.
+
+        Derived here rather than at each call site so a profile written by a
+        seeding script, a migration or a test cannot end up with a key that
+        disagrees with the name - which would make the account unfindable at
+        sign-in while still holding the unique index.
+        """
+        key = self.username.strip().lower() if self.username else None
+        if key != self.username_key:
+            object.__setattr__(self, "username_key", key)
+        return self
 
     @property
     def is_locked(self) -> bool:
@@ -445,6 +496,23 @@ class Profile(TimestampedDoc):
     def learning_area_id(self) -> uuid.UUID | None:
         """The area a coordinator owns, or None for every other role."""
         return self.coordinator_assignment.learning_area_id if self.coordinator_assignment else None
+
+    @property
+    def permissions(self) -> list[str]:
+        """Everything this account may do, for the client to read.
+
+        Sent so the interface can leave out what the person cannot use,
+        instead of showing a control that answers 403. It is not a security
+        boundary and must never be treated as one - every route checks the
+        same grant table server-side, and a client that ignores this list gets
+        exactly as far as one that honours it.
+
+        Imported here rather than at module scope to keep the documents free
+        of a dependency on the authorisation rules.
+        """
+        from api.core.permissions import permissions_for
+
+        return sorted(p.value for p in permissions_for(self.role, self.admin_type))
 
 
 class Student(TimestampedDoc):

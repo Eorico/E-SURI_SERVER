@@ -16,7 +16,7 @@ import pytest
 from openpyxl import load_workbook
 
 TEMPLATE = (
-    Path(__file__).resolve().parent.parent
+    Path(__file__).resolve().parents[2]
     / "db"
     / "templates"
     / "eqwart_blank_grade11.xlsm"

@@ -7,7 +7,8 @@ import uuid
 from fastapi import APIRouter, Depends
 
 from api.controllers.workspace_controller import AnalysisController
-from api.core.security import Principal, require_teacher
+from api.core.permissions import Permission
+from api.core.security import Principal, Requires
 from api.deps import get_analysis_service, get_assessment_service, get_class_service
 from api.services.analysis_service import AnalysisService
 from api.services.assessment_service import AssessmentService
@@ -28,7 +29,7 @@ def controller(
 @router.get("/item-analysis", response_model=list[ItemAnalysisOut])
 def item_analysis(
     assessment_id: uuid.UUID,
-    principal: Principal = Depends(require_teacher),
+    principal: Principal = Depends(Requires(Permission.ANALYSIS_READ)),
     ctrl: AnalysisController = Depends(controller),
 ) -> list[ItemAnalysisOut]:
     """Per-item correct count, percent, rank, discrimination and mastery."""
@@ -38,7 +39,7 @@ def item_analysis(
 @router.get("/statistics", response_model=ScoreSummaryOut)
 def statistics(
     assessment_id: uuid.UUID,
-    principal: Principal = Depends(require_teacher),
+    principal: Principal = Depends(Requires(Permission.ANALYSIS_READ)),
     ctrl: AnalysisController = Depends(controller),
 ) -> ScoreSummaryOut:
     """Papers, min/max, mean, median, SD, MPS and the band counts."""
@@ -48,7 +49,7 @@ def statistics(
 @router.get("/least-mastered", response_model=list[ItemAnalysisOut])
 def least_mastered(
     assessment_id: uuid.UUID,
-    principal: Principal = Depends(require_teacher),
+    principal: Principal = Depends(Requires(Permission.ANALYSIS_READ)),
     ctrl: AnalysisController = Depends(controller),
 ) -> list[ItemAnalysisOut]:
     """The five weakest items, which the Coordinator maps to competencies."""

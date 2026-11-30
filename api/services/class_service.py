@@ -15,8 +15,13 @@ from api.core.security import Principal
 from api.models.enums import EnrollmentStatus, UserRole
 from api.models.documents import Class, Enrollment, Section, Student
 from api.repositories.class_repository import ClassRepository
-from api.repositories.school_repository import LearningAreaRepository, SectionRepository
+from api.repositories.school_repository import (
+    LearningAreaRepository,
+    SchoolRepository,
+    SectionRepository,
+)
 from api.repositories.student_repository import EnrollmentRepository, StudentRepository
+from api.repositories.term_repository import TermRepository
 
 
 class ClassService:
@@ -27,12 +32,19 @@ class ClassService:
         learning_areas: LearningAreaRepository,
         students: StudentRepository,
         enrollments: EnrollmentRepository,
+        terms: TermRepository | None = None,
+        schools: SchoolRepository | None = None,
     ):
         self.classes = classes
         self.sections = sections
         self.learning_areas = learning_areas
         self.students = students
         self.enrollments = enrollments
+        #: Optional so the existing tests that build this service by hand keep
+        #: working; when absent a class simply carries no term, which is what
+        #: happened everywhere before.
+        self.terms = terms
+        self.schools = schools
 
     # --- reads ------------------------------------------------------------
     def visible_to(self, principal: Principal) -> list[Class]:
@@ -101,8 +113,23 @@ class ClassService:
             teacher_id=principal.id,
             class_code=self._unique_code(section),
             school_year=school_year,
+            # A class belongs to a term, not just to a year. Without this the
+            # field stayed null on every class ever created: `Term.class_count`
+            # always read zero, and switching terms showed the same data,
+            # because there was nothing recorded to tell the cycles apart.
+            term_id=self._open_term_id(),
         )
         return self.classes.add(record)
+
+    def _open_term_id(self) -> uuid.UUID | None:
+        """The term a new class belongs to: whichever one is open."""
+        if self.terms is None or self.schools is None:
+            return None
+        school = self.schools.current()
+        if school is None:
+            return None
+        term = self.terms.active(school.id)
+        return term.id if term else None
 
     def enroll(
         self, principal: Principal, class_id: uuid.UUID, student_ids: list[uuid.UUID]

@@ -109,6 +109,55 @@ def test_the_session_budget_is_larger_than_the_sign_in_budget():
 
 
 # --------------------------------------------------------------------------- #
+# 2b. Opening a page must not spend the credential budget                      #
+# --------------------------------------------------------------------------- #
+class _Request:
+    def __init__(self, path: str, method: str = "GET") -> None:
+        self.url = type("U", (), {"path": path})()
+        self.method = method
+
+
+@pytest.mark.parametrize(
+    "path, method",
+    [
+        # Fetched by the sign-up page before anyone has typed anything.
+        ("/api/v1/auth/signup-options", "GET"),
+        # Called by the route guard on every navigation.
+        ("/api/v1/auth/me", "GET"),
+        ("/api/v1/auth/me", "PATCH"),
+        ("/api/v1/auth/users", "GET"),
+        ("/api/v1/auth/users/abc-123/role", "POST"),
+    ],
+)
+def test_reading_or_administering_does_not_spend_the_credential_budget(path, method):
+    """These live under /auth but submit no credential.
+
+    Metering them on AUTH is what produced the original defect: ten page loads
+    exhausted the budget, and the first genuine sign-up was refused with a 429
+    the form then displayed under School email.
+    """
+    assert tier_for(_Request(path, method)) is not RateLimitTier.AUTH
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/v1/auth/login",
+        "/api/v1/auth/register",
+        "/api/v1/auth/verify-code",
+        "/api/v1/auth/resend-code",
+        "/api/v1/auth/password-reset",
+        "/api/v1/auth/password-reset/confirm",
+        # Not a route today. An endpoint nobody has classified must land on the
+        # tight budget, not the loose one - the default has to fail closed.
+        "/api/v1/auth/something-new",
+    ],
+)
+def test_submitting_a_credential_is_metered_tightly(path):
+    assert tier_for(_Request(path, "POST")) is RateLimitTier.AUTH
+
+
+# --------------------------------------------------------------------------- #
 # 3. Authorising a request costs one query, not three                          #
 # --------------------------------------------------------------------------- #
 def test_loading_a_principal_issues_one_read():

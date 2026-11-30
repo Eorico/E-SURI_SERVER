@@ -6,7 +6,8 @@ import uuid
 
 from fastapi import APIRouter, Depends
 
-from api.core.security import Principal, require_admin, require_teacher
+from api.core.permissions import Permission
+from api.core.security import Principal, Requires
 from api.deps import get_audit, get_certificate_service, get_class_service
 from api.repositories.audit_repository import AuditRepository
 from api.services.certificate_service import CertificateService
@@ -23,7 +24,7 @@ router = APIRouter(prefix="/classes/{class_id}/certificates", tags=["certificate
 @router.get("/eligibility", response_model=list[CertificateEligibility])
 def eligibility(
     class_id: uuid.UUID,
-    principal: Principal = Depends(require_teacher),
+    principal: Principal = Depends(Requires(Permission.CERTIFICATE_READ)),
     service: CertificateService = Depends(get_certificate_service),
     classes: ClassService = Depends(get_class_service),
 ) -> list[CertificateEligibility]:
@@ -44,7 +45,7 @@ def eligibility(
 @router.get("", response_model=list[CertificateOut])
 def list_certificates(
     class_id: uuid.UUID,
-    principal: Principal = Depends(require_teacher),
+    principal: Principal = Depends(Requires(Permission.CERTIFICATE_READ)),
     service: CertificateService = Depends(get_certificate_service),
     classes: ClassService = Depends(get_class_service),
 ) -> list[CertificateOut]:
@@ -56,7 +57,7 @@ def list_certificates(
 def release(
     class_id: uuid.UUID,
     payload: ReleaseCertificatesRequest,
-    principal: Principal = Depends(require_admin),
+    principal: Principal = Depends(Requires(Permission.CERTIFICATE_RELEASE)),
     service: CertificateService = Depends(get_certificate_service),
     audit: AuditRepository = Depends(get_audit),
 ) -> list[CertificateOut]:

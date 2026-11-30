@@ -19,12 +19,21 @@ from pymongo.database import Database
 
 from api.core.config import settings
 from api.core.exceptions import AuthenticationError, PermissionDeniedError
-from api.core.logging import user_id_var
+from api.core.logging import (
+    USER_NAME_SCOPE_KEY,
+    USER_SCOPE_KEY,
+    get_logger,
+    user_id_var,
+    user_name_var,
+)
 from api.core.mongo import get_db
+from api.core.permissions import Permission, describe, permissions_for
 from api.core.tokens import decode_access_token
 from api.models.documents import Profile
 from api.models.enums import AdminType, UserRole
 from api.repositories.profile_repository import ProfileRepository
+
+logger = get_logger(__name__)
 
 bearer_scheme = HTTPBearer(auto_error=False, description="E-SURI access token")
 
@@ -75,6 +84,21 @@ class Principal:
         return self.role is UserRole.administrator and self.admin_type in types
 
     @property
+    def permissions(self) -> frozenset[Permission]:
+        """Everything this caller may do, derived from the grant table.
+
+        Computed rather than stored: the rules live in one place, so a change
+        there takes effect for every signed-in account on their next request
+        instead of needing anything re-issued.
+        """
+        return permissions_for(self.role, self.admin_type)
+
+    def can(self, *permissions: Permission) -> bool:
+        """Whether the caller holds all of these."""
+        held = self.permissions
+        return all(permission in held for permission in permissions)
+
+    @property
     def sees_whole_school(self) -> bool:
         """True for the two administrator types whose reports are school-wide.
 
@@ -95,6 +119,28 @@ _RANK: dict[UserRole, int] = {
 }
 
 
+def remember_user(
+    request: Request, user_id: uuid.UUID | str, username: str | None = None
+) -> None:
+    """Record who this request turned out to be.
+
+    Written in both places on purpose: the context variable is what puts the
+    caller on the detail lines logged inside the endpoint, and the scope is
+    what carries it back out to the access line past the middlewares that run
+    the endpoint in their own task.
+
+    `username` is optional because the token is decoded before the profile is
+    read: the first call knows only the id, and the one that loads the profile
+    fills in the name. Logging prefers the name when it has one.
+    """
+    value = str(user_id)
+    user_id_var.set(value)
+    request.scope[USER_SCOPE_KEY] = value
+    if username:
+        user_name_var.set(username)
+        request.scope[USER_NAME_SCOPE_KEY] = username
+
+
 def decode_token(token: str) -> dict:
     """Verify signature, audience and expiry. Raises on anything unexpected.
 
@@ -106,6 +152,7 @@ def decode_token(token: str) -> dict:
 
 
 def get_current_user(
+    request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
 ) -> CurrentUser:
     if credentials is None or not credentials.credentials:
@@ -117,7 +164,7 @@ def get_current_user(
     except (KeyError, ValueError) as exc:
         raise AuthenticationError("Invalid authentication token.") from exc
 
-    user_id_var.set(str(user_id))
+    remember_user(request, user_id)
     return CurrentUser(
         id=user_id,
         email=claims.get("email"),
@@ -126,6 +173,7 @@ def get_current_user(
 
 
 def get_principal(
+    request: Request,
     user: CurrentUser = Depends(get_current_user),
     db: Database = Depends(get_db),
 ) -> Principal:
@@ -135,6 +183,10 @@ def get_principal(
         raise PermissionDeniedError("This account has no profile yet. Contact your administrator.")
     if not profile.is_active:
         raise PermissionDeniedError("This account has been deactivated.")
+    # This is the first point in a request where the name behind the token is
+    # known, so it is where the log line stops saying `ec91c88c` and starts
+    # saying `Admin_Eorico` - the same thing the person's address bar shows.
+    remember_user(request, profile.id, profile.username)
     return Principal(user=user, profile=profile)
 
 
@@ -150,13 +202,50 @@ class RoleChecker:
         return principal
 
 
-#: Ready-made dependencies, so routes read as the permission they need.
+#: Any signed-in, active account. Used where the route is about the caller
+#: themselves - their own profile - and there is no capability to check.
 require_user = RoleChecker()
-require_teacher = RoleChecker(
-    UserRole.subject_teacher, UserRole.subject_coordinator, UserRole.administrator
-)
-require_coordinator = RoleChecker(UserRole.subject_coordinator, UserRole.administrator)
+
+#: Kept for the few places that genuinely mean "an administrator of some kind",
+#: regardless of which. Anything that means a *capability* uses `Requires`
+#: instead: `require_admin` could not tell a school head from an assessment
+#: coordinator, which is how the school head ended up with the template
+#: manager and the role assigner.
 require_admin = RoleChecker(UserRole.administrator)
+
+
+class Requires:
+    """Dependency enforcing that the caller holds every listed permission.
+
+    Routes declare the capability they need rather than the role that happens
+    to have it, so moving a capability between account types is an edit to the
+    grant table and nothing else.
+
+    The refusal names what is missing in the user's terms - "only the
+    assessment coordinator can open or close a term" - because a bare
+    "forbidden" leaves someone with nothing to do next.
+    """
+
+    def __init__(self, *permissions: Permission):
+        if not permissions:
+            raise ValueError("Requires() needs at least one permission")
+        self.permissions = permissions
+
+    def __call__(self, principal: Principal = Depends(get_principal)) -> Principal:
+        for permission in self.permissions:
+            if permission not in principal.permissions:
+                logger.info(
+                    "permission_denied",
+                    extra={
+                        "permission": permission.value,
+                        "role": principal.role.value,
+                        "admin_type": principal.admin_type.value
+                        if principal.admin_type
+                        else None,
+                    },
+                )
+                raise PermissionDeniedError(describe(permission))
+        return principal
 
 
 class AdminTypeChecker:

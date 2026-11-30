@@ -145,7 +145,13 @@ class Settings(BaseSettings):
     RATE_LIMIT_WINDOW_SECONDS: int = 300
     RATE_LIMIT_ENABLED: bool = True
     #: Requests allowed per window, per client, by route class.
-    RATE_LIMIT_AUTH: int = 10
+    #: Credential attempts only - sign in, register, verify, reset. Keyed by
+    #: client address, and a school sits behind one public address, so this is
+    #: a budget for a whole staff room and not for one person. Ten was too few:
+    #: a teacher correcting a rejected sign-up form spends four or five on
+    #: their own. Targeted guessing is held by the per-account lockout
+    #: (`failed_attempts` / `locked_until`), which this cannot see.
+    RATE_LIMIT_AUTH: int = 30
     #: Token renewal. Generous on purpose: a dashboard opens a dozen queries
     #: at once, and if the access token has just expired they all meet a 401
     #: together. Throttling that locks a legitimate person out of their own
@@ -176,6 +182,14 @@ class Settings(BaseSettings):
 
     # --- Reporting --------------------------------------------------------
     EQWART_TEMPLATE_PATH: str = "db/templates/eqwart_grade11.xlsm"
+    AVATAR_BUCKET: str = "avatars"
+    #: A profile photo is shown at 80px. Anything over this is a camera roll
+    #: original somebody picked by mistake, and it is stored square at
+    #: AVATAR_EDGE_PX regardless.
+    MAX_AVATAR_BYTES: int = 6 * 1024 * 1024
+    AVATAR_EDGE_PX: int = 256
+    AVATAR_JPEG_QUALITY: int = 82
+
     REPORT_TEMPLATE_BUCKET: str = "report-templates"
     #: Uploaded templates are workbooks, not photos, so they get their own cap.
     MAX_TEMPLATE_BYTES: int = 12 * 1024 * 1024

@@ -27,7 +27,7 @@ from api.core.exceptions import (
     PermissionDeniedError,
     ValidationError,
 )
-from api.core.logging import get_logger
+from api.core.logging import get_logger, user_id_var
 from api.core.passwords import (
     hash_password,
     needs_rehash,
@@ -448,7 +448,11 @@ class AuthService:
         The account is created with the role that was requested.
         """
         email = email.strip().lower()
-        username = username.strip().lower()
+        # Kept as typed. An address is a machine identifier and is folded; a
+        # username is how someone writes their own name, and folding it meant
+        # "Admin_Eorico" came back as "admin_eorico" on every screen.
+        # `Profile` derives the lowercase key that carries uniqueness.
+        username = username.strip()
 
         if self.profiles.by_email(email) is not None:
             raise ConflictError("An account already uses that email address.")
@@ -567,7 +571,14 @@ class AuthService:
         address = self._address_for(email=email, username=username)
         session = self.gateway.sign_in(address, password)
         profile = self._active_profile(session.user.id)
-        logger.info("sign_in", extra={"user_id": str(profile.id), "role": profile.role.value})
+        logger.info(
+            "sign_in",
+            extra={
+                "user_id": str(profile.id),
+                "user_name": profile.username,
+                "role": profile.role.value,
+            },
+        )
         return session, profile
 
     def _address_for(self, *, email: str | None, username: str | None) -> str:
@@ -577,7 +588,7 @@ class AuthService:
         if not username:
             raise ValidationError("Enter an email address or a username.")
 
-        profile = self.profiles.by_username(username.strip().lower())
+        profile = self.profiles.by_username(username)
         if profile is None or not profile.email:
             # Same reasoning as an unknown address: refuse in the time a real
             # attempt would take, so the clock reveals nothing either.
@@ -601,6 +612,15 @@ class AuthService:
             raise AuthenticationError("That account is not set up for this school.")
         if not profile.is_active:
             raise PermissionDeniedError("That account has been deactivated. Ask an administrator.")
+
+        # Name the caller for the rest of this request.
+        #
+        # Signing in, confirming a code and refreshing all establish an
+        # identity without going through `get_current_user` - there is no
+        # bearer token on those requests - so without this the one line that
+        # records somebody signing in would say `anon`, which is the line you
+        # most want a name on.
+        user_id_var.set(str(profile.id))
         return profile
 
     def request_password_reset(self, email: str) -> None:
@@ -639,21 +659,44 @@ class AuthService:
         user_id: uuid.UUID,
         role: UserRole,
         learning_area_id: uuid.UUID | None = None,
+        admin_type: AdminType | None = None,
+        department_id: uuid.UUID | None = None,
     ) -> Profile:
-        """Administrator action: promote or scope a colleague."""
+        """Administrator action: promote, demote or scope a colleague.
+
+        An administrator is saved as one of the three kinds - assessment
+        coordinator, master teacher or school head - or not at all. This used
+        to take the role alone, so promoting someone to `administrator` saved
+        them with no kind. The server then granted them nothing, which was
+        safe, but the interface sent them to the assessment coordinator's
+        workspace, where every panel answered 403: an account that could sign
+        in and do nothing. The same check registration runs is run here.
+        """
         profile = self.profiles.get(user_id)
         if profile is None:
             raise ValidationError("That account does not exist.")
+
+        # Validated before anything is written, so a refused promotion leaves
+        # the account exactly as it was rather than half-changed.
+        details = self._administrator_details(role, admin_type, department_id)
 
         if role is UserRole.subject_coordinator:
             area_id = learning_area_id or profile.learning_area_id
             # Role first: the embedded assignment is refused on a profile that
             # is not a coordinator, so the role has to change before it is set.
-            self.profiles.update(profile, role=role)
+            # `administrator_profile` goes in the same write - see below.
+            self.profiles.update(profile, role=role, administrator_profile=None)
             self._set_learning_area(profile, area_id)
         else:
             self.assignments.clear_for(profile)
-            self.profiles.update(profile, role=role)
+            # Role and administrator details in one write, never apart.
+            #
+            # Clearing the details on a demotion matters as much as setting
+            # them on a promotion. A profile is refused on load if it carries
+            # administrator details without the administrator role, so a
+            # demoted administrator who kept theirs could no longer be read -
+            # locked out the next time they signed in.
+            self.profiles.update(profile, role=role, administrator_profile=details)
 
         return profile
 

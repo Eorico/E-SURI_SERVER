@@ -212,3 +212,207 @@ def make_responses(key: dict[int, str], correct_up_to: int) -> list[D.Response]:
 
 def new_uuid() -> uuid.UUID:
     return uuid.uuid4()
+
+
+# --------------------------------------------------------------------------- #
+# The app over HTTP                                                            #
+# --------------------------------------------------------------------------- #
+# These used to live inside the smoke test, which meant every route-level test
+# had to be written there or not at all - and so the feature folders that had
+# no HTTP coverage stayed empty. They are here now so any folder can drive a
+# real request.
+
+
+@pytest.fixture
+def mailbox():
+    """Captures what would have been emailed, so a code can be read back."""
+    from api.services.mail_service import NullMailer
+
+    return NullMailer()
+
+
+@pytest.fixture
+def client(monkeypatch, mailbox):
+    """The real app, over its own in-process database, with mail captured.
+
+    The rate limiter is off: these walk whole flows, several auth calls deep,
+    against a budget meant for one person signing in. The limiter has its own
+    tests in `Test_Platform/test_request_context.py`.
+
+    `client.database` is that database, so a test can seed what the API has no
+    endpoint to create - a school, a section - and then drive the rest over
+    HTTP.
+    """
+    from fastapi.testclient import TestClient
+
+    from api.core.mongo import get_db
+    from api.deps import get_storage
+    from api.main import create_app
+    from api.services.storage_service import InMemoryObjectStore, StorageService
+
+    monkeypatch.setattr(settings, "RATE_LIMIT_ENABLED", False)
+
+    database = mongomock.MongoClient(tz_aware=True)["esuri_http"]
+    app = create_app()
+    app.dependency_overrides[get_db] = lambda: database
+    app.dependency_overrides[get_storage] = lambda: StorageService(InMemoryObjectStore())
+
+    # The mailer is built inside the service, so it is replaced where it is
+    # built rather than injected through the route.
+    monkeypatch.setattr("api.services.auth_service.build_mailer", lambda: mailbox)
+
+    with TestClient(app) as started:
+        started.database = database
+        yield started
+
+
+#: Long enough for the policy, with a digit and a symbol.
+HTTP_PASSWORD = "a-long-enough-pass-1!"
+
+
+@pytest.fixture
+def api_school(client):
+    """A school, department, subject and section inside the client's database.
+
+    None of these have a create endpoint a teacher can reach - they are the
+    school's published structure, set up by `scripts/seed.py` - so they are
+    written directly. Everything a test goes on to do with them goes over HTTP.
+    """
+    from api.repositories.school_repository import (
+        DepartmentRepository,
+        LearningAreaRepository,
+        SchoolRepository,
+        SectionRepository,
+    )
+
+    db = client.database
+    school = SchoolRepository(db).add(
+        D.School(
+            name="Paliparan III Senior High School",
+            division="Dasmarinas City",
+            cluster="Cluster VIII",
+            school_year="2026-2027",
+        )
+    )
+    department = DepartmentRepository(db).add(
+        D.Department(school_id=school.id, code="SCIENCE", name="Science")
+    )
+    area = LearningAreaRepository(db).add(
+        D.LearningArea(
+            school_id=school.id,
+            code="GENSCI",
+            name="General Science",
+            sheet_name="Gen Science",
+            department_id=department.id,
+        )
+    )
+    section = SectionRepository(db).add(
+        D.Section(
+            school_id=school.id,
+            name="ACAD STEM 11-1",
+            grade_level=11,
+            school_year="2026-2027",
+            position=1,
+        )
+    )
+    return {
+        "school": school,
+        "department": department,
+        "learning_area": area,
+        "section": section,
+    }
+
+
+@pytest.fixture
+def sign_up(client, mailbox):
+    """Register an account over HTTP and confirm it. Returns its bearer token.
+
+    Registration and confirmation are two steps on purpose - an account is
+    unusable until the mailed code is accepted - so a test that only wants a
+    signed-in caller would otherwise repeat both every time.
+    """
+    import re
+
+    def _sign_up(**overrides) -> dict:
+        payload = {
+            "last_name": "Dela Cruz",
+            "first_name": "Maria",
+            "username": "Teacher_Maria",
+            "email": "maria@deped.gov.ph",
+            "password": HTTP_PASSWORD,
+            "role": "subject_teacher",
+        }
+        payload.update(overrides)
+
+        created = client.post("/api/v1/auth/register", json=payload)
+        assert created.status_code == 201, created.text
+
+        match = re.search(r"\b(\d{6})\b", mailbox.sent[-1].text)
+        assert match, f"no confirmation code in:\n{mailbox.sent[-1].text}"
+
+        session = client.post(
+            "/api/v1/auth/verify-code",
+            json={"email": payload["email"], "code": match.group(1)},
+        )
+        assert session.status_code == 200, session.text
+        body = session.json()
+        return {
+            "token": body["access_token"],
+            "headers": {"Authorization": f"Bearer {body['access_token']}"},
+            "profile": body["profile"],
+            "password": payload["password"],
+            "email": payload["email"],
+        }
+
+    return _sign_up
+
+
+@pytest.fixture
+def teacher_session(client, sign_up):
+    """A confirmed subject teacher, ready to make requests."""
+    return sign_up()
+
+
+@pytest.fixture
+def coordinator_session(client, api_school, sign_up):
+    """A confirmed assessment coordinator - the only account that opens a term."""
+    return sign_up(
+        last_name="Gonzales",
+        first_name="Eorico",
+        username="Admin_Eorico",
+        email="eorico@deped.gov.ph",
+        role="administrator",
+        admin_type="assessment_coordinator",
+    )
+
+
+@pytest.fixture
+def open_term(client, coordinator_session):
+    """An open term, created the way the coordinator would.
+
+    A class belongs to a term, so nothing else in the system can be set up
+    until this exists.
+    """
+    response = client.post(
+        "/api/v1/terms",
+        json={"school_year": "2026", "term_no": 1},
+        headers=coordinator_session["headers"],
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+@pytest.fixture
+def teacher_class(client, api_school, open_term, teacher_session):
+    """A class the teacher owns, created over HTTP."""
+    response = client.post(
+        "/api/v1/classes",
+        json={
+            "section_id": str(api_school["section"].id),
+            "learning_area_id": str(api_school["learning_area"].id),
+            "school_year": open_term["school_year"],
+        },
+        headers=teacher_session["headers"],
+    )
+    assert response.status_code == 201, response.text
+    return response.json()

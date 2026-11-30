@@ -33,6 +33,20 @@ from typing import Any
 
 request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
 user_id_var: ContextVar[str | None] = ContextVar("user_id", default=None)
+#: The username, once the profile behind the token has been loaded. Shown
+#: on the log line in place of the id, because "Admin_Eorico" is the thing
+#: a person can match against what their browser is showing them.
+user_name_var: ContextVar[str | None] = ContextVar("user_name", default=None)
+
+#: Where the caller's id is also recorded, on the ASGI scope.
+#:
+#: The context variable alone is not enough to reach the access-log line: the
+#: middlewares built on `BaseHTTPMiddleware` run the rest of the application
+#: in a separate task, so a value set in the endpoint is set in a copied
+#: context and lost on the way back out. The scope is one dict shared by every
+#: layer, so what is written there is visible wherever the request goes.
+USER_SCOPE_KEY = "esuri.user_id"
+USER_NAME_SCOPE_KEY = "esuri.user_name"
 
 #: Anything that looks like a credential is replaced before the record is
 #: written, as (pattern, replacement) so each can keep the parts that matter.
@@ -74,6 +88,36 @@ class SensitiveFilter(logging.Filter):
         if isinstance(record.msg, str):
             record.msg = redact(record.msg)
         return True
+
+
+#: How much of an identifier to print.
+#:
+#: Eight hex characters out of a UUID, which is enough to tell two people apart
+#: at a glance and still greppable as a prefix. The whole value is in the JSON
+#: output and, for the request, in the `X-Request-ID` header - so nothing is
+#: lost, and the line stays short enough to read.
+ID_PREFIX = 8
+
+
+def user_label(name: object, user_id: object) -> str:
+    """How a caller is named in the log.
+
+    The username when the profile has been loaded, the short id when only the
+    token has been decoded, and `anon` when neither. Preferring the name is
+    what lets a log line be matched against the URL in someone's address bar
+    without translating a UUID first.
+    """
+    if name:
+        return str(name)
+    return short_id(user_id)
+
+
+def short_id(value: object) -> str:
+    """An identifier trimmed for reading, or `anon` when there is none."""
+    if value is None:
+        return "anon"
+    text = str(value)
+    return text[:ID_PREFIX] if len(text) > ID_PREFIX else text
 
 
 # --------------------------------------------------------------------------- #
@@ -204,7 +248,13 @@ class PrettyFormatter(logging.Formatter):
     def _access_line(
         self, record: logging.LogRecord, method: str, path: str, status: int
     ) -> str:
-        """`127.0.0.1:52014 - "GET /api/v1/classes HTTP/1.1" 200 OK`"""
+        """`127.0.0.1:52014 - "GET /api/v1/classes HTTP/1.1" 200 OK  user=9db2af22`
+
+        The caller is on the line because "who did this" is the first question
+        asked of an access log and the hardest to answer afterwards. An
+        unauthenticated request prints `anon` rather than leaving a gap, so the
+        column is always there to grep for.
+        """
         client = getattr(record, "client", None) or "-"
         version = getattr(record, "http_version", None) or "1.1"
         try:
@@ -216,6 +266,14 @@ class PrettyFormatter(logging.Formatter):
 
         request = f'"{method} {path} HTTP/{version}"'
         rendered = f"{client} - {request} {self.paint(f'{status} {reason}'.strip(), status_colour(status))}"
+
+        rendered += self.paint(
+            "  user="
+            + user_label(
+                getattr(record, "user_name", None), getattr(record, "user_id", None)
+            ),
+            DIM,
+        )
 
         # The timing is useful but secondary, so it is dimmed and sits at the
         # end where it does not break the alignment of the request lines.
@@ -230,12 +288,19 @@ class PrettyFormatter(logging.Formatter):
             for key, value in record.__dict__.items()
             if key not in _RESERVED
             and not key.startswith("_")
-            and key not in ("client", "http_version", "duration_ms")
+            and key not in ("client", "http_version", "duration_ms", "user_id", "user_name")
         ]
+        # A record may name the caller itself - a sign-in logs who signed in
+        # before the request context knows - so the record wins over the
+        # context variable.
+        uid = getattr(record, "user_id", None) or user_id_var.get()
+        uname = getattr(record, "user_name", None) or user_name_var.get()
+        if uid is not None or uname is not None:
+            pairs.append(f"user={user_label(uname, uid)}")
         if (rid := request_id_var.get()) is not None:
             # Short form: enough to correlate by eye, and the whole id is in
             # the JSON output and the X-Request-ID header when it is needed.
-            pairs.append(f"req={rid[:8]}")
+            pairs.append(f"req={short_id(rid)}")
         return redact(" ".join(pairs))
 
 

@@ -29,6 +29,7 @@ from api.repositories.assessment_repository import (
 )
 from api.repositories.audit_repository import AuditRepository
 from api.repositories.class_repository import ClassRepository
+from api.repositories.term_repository import TermRepository
 from api.repositories.profile_repository import (
     CoordinatorAssignmentRepository,
     ProfileRepository,
@@ -51,6 +52,7 @@ from api.services.eqwart_service import EqwartService
 from api.services.ai.template_mapper import OpenAIMapperGateway, TemplateMapperService
 from api.services.scan_service import ScanService
 from api.services.template_service import TemplateService
+from api.services.term_service import TermService
 from api.services.storage_service import (
     GridFsObjectStore,
     InMemoryObjectStore,
@@ -98,6 +100,8 @@ def get_class_service(db: Database = Depends(get_db)) -> ClassService:
         learning_areas=LearningAreaRepository(db),
         students=StudentRepository(db),
         enrollments=EnrollmentRepository(db),
+        terms=TermRepository(db),
+        schools=SchoolRepository(db),
     )
 
 
@@ -172,6 +176,16 @@ def get_eqwart_service(db: Database = Depends(get_db)) -> EqwartService:
 # --------------------------------------------------------------------------- #
 # Repositories used directly by read-only endpoints                            #
 # --------------------------------------------------------------------------- #
+def get_term_service(db: Database = Depends(get_db)) -> TermService:
+    return TermService(
+        terms=TermRepository(db),
+        schools=SchoolRepository(db),
+        # Only for the per-term class count on the list; the service works
+        # without it so a caller that does not need counts need not wire it.
+        classes=ClassRepository(db),
+    )
+
+
 def get_template_service(db: Database = Depends(get_db)) -> TemplateService:
     return TemplateService(
         templates=ReportTemplateRepository(db),

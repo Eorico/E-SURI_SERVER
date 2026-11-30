@@ -9,7 +9,8 @@ from fastapi import APIRouter, Depends, File, UploadFile
 from api.controllers.workspace_controller import ScanController
 from api.core.config import settings
 from api.core.exceptions import ValidationError
-from api.core.security import Principal, require_teacher
+from api.core.permissions import Permission
+from api.core.security import Principal, Requires
 from api.deps import (
     get_assessment_service,
     get_class_service,
@@ -37,7 +38,7 @@ def controller(
 async def scan(
     assessment_id: uuid.UUID,
     image: UploadFile = File(..., description="Photo of the answer sheet"),
-    principal: Principal = Depends(require_teacher),
+    principal: Principal = Depends(Requires(Permission.SCAN_MANAGE)),
     ctrl: ScanController = Depends(controller),
 ) -> ScanResultOut:
     """Read one sheet and score it immediately.
@@ -56,7 +57,7 @@ async def scan(
 @router.get("/assessments/{assessment_id}/submissions", response_model=list[SubmissionOut])
 def list_submissions(
     assessment_id: uuid.UUID,
-    principal: Principal = Depends(require_teacher),
+    principal: Principal = Depends(Requires(Permission.SCAN_MANAGE)),
     assessments: AssessmentService = Depends(get_assessment_service),
     classes: ClassService = Depends(get_class_service),
     submissions: SubmissionRepository = Depends(get_submissions),
@@ -69,7 +70,7 @@ def list_submissions(
 @router.get("/submissions/{submission_id}/responses", response_model=list[ResponseOut])
 def responses(
     submission_id: uuid.UUID,
-    principal: Principal = Depends(require_teacher),
+    principal: Principal = Depends(Requires(Permission.SCAN_MANAGE)),
     assessments: AssessmentService = Depends(get_assessment_service),
     classes: ClassService = Depends(get_class_service),
     submissions: SubmissionRepository = Depends(get_submissions),
@@ -86,7 +87,7 @@ def responses(
 def resolve(
     submission_id: uuid.UUID,
     payload: ResolveFlagsRequest,
-    principal: Principal = Depends(require_teacher),
+    principal: Principal = Depends(Requires(Permission.SCAN_MANAGE)),
     ctrl: ScanController = Depends(controller),
 ) -> ScanResultOut:
     """Record the teacher's ruling on each flagged item and re-score."""
@@ -96,7 +97,7 @@ def resolve(
 @router.post("/submissions/{submission_id}/approve", response_model=SubmissionOut)
 def approve(
     submission_id: uuid.UUID,
-    principal: Principal = Depends(require_teacher),
+    principal: Principal = Depends(Requires(Permission.SCAN_MANAGE)),
     ctrl: ScanController = Depends(controller),
 ) -> SubmissionOut:
     return ctrl.approve(principal, submission_id)

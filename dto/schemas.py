@@ -28,6 +28,7 @@ from api.models.enums import (
     ReportStatus,
     SubmissionStatus,
     TemplateStatus,
+    TermStatus,
     UserRole,
 )
 from dto.common import DTO, ORMDto
@@ -220,6 +221,18 @@ class ProfileOut(ORMDto):
     #: a workspace - and to scope what it shows them.
     admin_type: AdminType | None = None
     department_id: uuid.UUID | None = None
+    #: The department's name, so a master teacher's workspace can say
+    #: "Science" rather than "your department". Filled by the route - the
+    #: document holds only the id, and denormalising the name onto the profile
+    #: would leave it stale the first time a department is renamed.
+    department_name: str | None = None
+    #: A short-lived signed link to the profile photo, or null if there is
+    #: none. Signed per response, because it expires.
+    avatar_url: str | None = None
+    #: What this account may do, so the interface can leave out what it
+    #: cannot use. Advisory only - every route enforces the same rules
+    #: server-side, so ignoring this list gains a client nothing.
+    permissions: list[str] = []
 
 
 class ProfileUpdate(DTO):
@@ -257,6 +270,38 @@ class SessionOut(ORMDto):
     refresh_token: str
     token_type: str = "bearer"
     expires_in: int
+
+
+# --------------------------------------------------------------------------- #
+# Terms                                                                        #
+# --------------------------------------------------------------------------- #
+class TermOut(ORMDto):
+    id: uuid.UUID
+    school_year: str
+    term_no: int
+    status: TermStatus
+    #: "Term 1 · 2026-2027", assembled on the document so every surface that
+    #: names a term names it the same way.
+    label: str
+    opened_at: datetime | None = None
+    closed_at: datetime | None = None
+    #: Classes recorded in this term. The cheapest honest answer to "is there
+    #: anything in here?", which is what decides whether closing it is safe.
+    class_count: int = 0
+    created_at: datetime
+
+
+class TermCreate(DTO):
+    #: Either the starting year ("2026") or the full range ("2026-2027"). The
+    #: server normalises it, so the client never has to build the string.
+    school_year: str = Field(min_length=4, max_length=16)
+    term_no: int = Field(default=1, ge=1, le=4)
+
+
+class SchoolYearPreview(DTO):
+    """What a typed year will be stored as, so the form can show it."""
+
+    school_year: str
 
 
 # --------------------------------------------------------------------------- #

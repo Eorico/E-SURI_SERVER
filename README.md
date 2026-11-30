@@ -250,13 +250,27 @@ whether each secret is *set* and never its value, and exits non-zero on failure.
 ## Logs
 
 ```
-08:48:44 AM  [esuri]  INFO:    127.0.0.1:52014 - "GET /api/v1/classes HTTP/1.1" 200 OK   12.4ms
-08:48:45 AM  [esuri]  INFO:    127.0.0.1:52014 - "POST /api/v1/auth/login HTTP/1.1" 401 Unauthorized   88.0ms
-08:48:47 AM  [esuri]  WARNING: sign_in_account_locked  user_id=a3f1b2c4 attempts=10
+08:48:44 AM  [esuri]  INFO:    127.0.0.1:52014 - "GET /api/v1/classes HTTP/1.1" 200 OK  user=9db2af22  12.4ms
+08:48:45 AM  [esuri]  INFO:    127.0.0.1:52014 - "POST /api/v1/auth/login HTTP/1.1" 401 Unauthorized  user=anon  88.0ms
+08:48:47 AM  [esuri]  WARNING: sign_in_account_locked  attempts=10  user=a3f1b2c4 req=7f20c3e1
 ```
 
 One aligned line per record: the time on a 12-hour clock, the service tag, the
 level, then either a request line or a message with whatever fields it carried.
+
+**Every request names its caller.** `user=` is the first eight characters of
+the account's id, or `anon` when the request carried no usable token - so the
+column is always there to grep for. The whole id is in the JSON output; the
+request id is in the `X-Request-ID` header and on the detail lines.
+
+Getting it there needed two things that are worth knowing if you touch the
+middleware. `RequestContextMiddleware` is raw ASGI rather than a
+`BaseHTTPMiddleware`, and the id is carried on the ASGI **scope** as well as in
+a context variable: `BaseHTTPMiddleware` runs the rest of the application in a
+separate task, so a context variable set by the auth dependency is set in a
+copied context and is gone by the time the access line is written. Every line
+said `anon`, including the authenticated ones. The scope is one dict shared by
+every layer, so what is written there survives.
 Status codes are coloured by class, so a wall of green with one red line in it
 reads at a glance.
 
@@ -304,6 +318,43 @@ No cluster, network or credentials required. 319 tests, in six groups:
 | `test_mongo_integration.py` | that every uniqueness rule has an index, and the seed agrees with the workbook |
 | `test_cache.py` | that a write invalidates, and that a stale entry can never be an authorisation decision |
 | `test_security.py` | the timing equality, the lockout, and what a self-service form may set |
+
+## Who may do what
+
+Authorisation is a permission check, not a role check. `api/core/permissions.py`
+holds the one grant table; a route asks for the capability it needs
+(`Requires(Permission.TEMPLATE_MANAGE)`) rather than for a role that happens to
+have it.
+
+That distinction exists because the three administrator types share a role and
+have genuinely different reach. Guarding on `require_admin` could not tell them
+apart, and the school head - who the spec gives nothing but "view and download
+the overall EQWART" - could upload a workbook template, release certificates and
+promote colleagues.
+
+| | teacher | coordinator | assessment coord. | master teacher | school head |
+| --- | :-: | :-: | :-: | :-: | :-: |
+| own classes, tests, scanning | ● | ● | ● | ● | |
+| encode least-mastered | | ● | ● | ● | |
+| open / close a term | | | ● | | |
+| release certificates | | | ● | | |
+| manage the template | | | ● | | |
+| assign roles | | | ● | | |
+| read school-wide reports | | | ● | | ● |
+| read department reports | | | | ● | |
+
+A refusal names the account that does hold the capability — "only the assessment
+coordinator can open or close a term" — because a bare "forbidden" leaves
+someone with nowhere to go.
+
+`ProfileOut.permissions` sends the caller's set to the client so the interface
+can leave out what they cannot use. It is advisory: every route checks the same
+table server-side, so a client that ignores the list gets exactly as far as one
+that honours it.
+
+`tests/test_permissions.py` holds the spec as a matrix and fails when the code
+drifts from it; `tests/test_api_smoke.py` checks the routes are actually wired
+to the table, because a correct table guarding nothing protects nothing.
 
 ## Accounts
 

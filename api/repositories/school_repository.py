@@ -38,6 +38,18 @@ class DepartmentRepository(MongoRepository[Department]):
     depends_on = ("users", "learning_areas")
 
     @cached()
+    def name_for(self, department_id: uuid.UUID | None) -> str | None:
+        """The department's name, for the one account type scoped to one.
+
+        Cached because it is read on every authenticated request a master
+        teacher makes, and a department is renamed about never.
+        """
+        if department_id is None:
+            return None
+        department = self.get(department_id)
+        return department.name if department else None
+
+    @cached()
     def ordered(self, school_id: uuid.UUID) -> list[Department]:
         return self.list(school_id=school_id)
 

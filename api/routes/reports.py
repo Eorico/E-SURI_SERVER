@@ -6,7 +6,8 @@ import uuid
 
 from fastapi import APIRouter, Depends, Response
 
-from api.core.security import Principal, require_admin, require_coordinator
+from api.core.permissions import Permission
+from api.core.security import Principal, Requires
 from api.deps import get_eqwart_service
 from api.models.enums import AssessmentType, ReportStatus
 from api.services.eqwart_service import EqwartService
@@ -27,7 +28,7 @@ def open_report(
     learning_area_id: uuid.UUID,
     assessment_type: AssessmentType,
     school_year: str,
-    _: Principal = Depends(require_coordinator),
+    _: Principal = Depends(Requires(Permission.REPORT_MANAGE)),
     service: EqwartService = Depends(get_eqwart_service),
 ) -> EqwartReportOut:
     """Open — or reopen — the report for one learning area and cycle."""
@@ -39,7 +40,7 @@ def open_report(
 def set_least_mastered(
     report_id: uuid.UUID,
     payload: LeastMasteredIn,
-    _: Principal = Depends(require_coordinator),
+    _: Principal = Depends(Requires(Permission.REPORT_MANAGE)),
     service: EqwartService = Depends(get_eqwart_service),
 ) -> EqwartReportOut:
     """Encode the competency behind one of the five weakest items."""
@@ -56,7 +57,7 @@ def set_least_mastered(
 def set_intervention(
     report_id: uuid.UUID,
     payload: InterventionIn,
-    _: Principal = Depends(require_coordinator),
+    _: Principal = Depends(Requires(Permission.REPORT_MANAGE)),
     service: EqwartService = Depends(get_eqwart_service),
 ) -> EqwartReportOut:
     report = service.set_intervention(
@@ -69,7 +70,7 @@ def set_intervention(
 def set_signatories(
     report_id: uuid.UUID,
     payload: SignatoriesIn,
-    _: Principal = Depends(require_coordinator),
+    _: Principal = Depends(Requires(Permission.REPORT_MANAGE)),
     service: EqwartService = Depends(get_eqwart_service),
 ) -> EqwartReportOut:
     report = service.set_signatories(
@@ -85,7 +86,7 @@ def set_signatories(
 def advance_status(
     report_id: uuid.UUID,
     status: ReportStatus,
-    _: Principal = Depends(require_coordinator),
+    _: Principal = Depends(Requires(Permission.REPORT_MANAGE)),
     service: EqwartService = Depends(get_eqwart_service),
 ) -> EqwartReportOut:
     return EqwartReportOut.model_validate(service.advance_status(report_id, status))
@@ -94,7 +95,7 @@ def advance_status(
 @router.get("/export", response_class=Response, summary="Download the EQWART workbook")
 def export_workbook(
     school_year: str,
-    _: Principal = Depends(require_admin),
+    _: Principal = Depends(Requires(Permission.EQWART_EXPORT)),
     service: EqwartService = Depends(get_eqwart_service),
 ) -> Response:
     """Fill the school's template and return it, formulas intact."""

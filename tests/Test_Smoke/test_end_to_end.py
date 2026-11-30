@@ -13,6 +13,7 @@ what a route returns - and nothing but a real request finds it.
 from __future__ import annotations
 
 import re
+import uuid
 
 import mongomock
 import pytest
@@ -317,3 +318,98 @@ def test_a_signed_link_to_a_missing_file_is_a_404(client):
 
     token = issue_file_token(bucket="answer-sheets", path="gone.jpg", expires_in=600)
     assert client.get(f"/api/v1/files/{token}").status_code == 404
+
+
+# --------------------------------------------------------------------------- #
+# Role-based access control, over HTTP                                         #
+# --------------------------------------------------------------------------- #
+class TestAccessControl:
+    """The same request, made by each kind of account.
+
+    The matrix in `test_permissions.py` checks the grant table; this checks
+    that the routes are actually wired to it. A correct table guarding nothing
+    protects nothing.
+    """
+
+    def sign_in_as(self, client, mailbox, *, role, admin_type=None, suffix="1"):
+        """Register, confirm, and return the auth header for a fresh account."""
+        payload = {
+            "last_name": "Dela Cruz",
+            "first_name": "Maria",
+            "username": f"user{suffix}",
+            "email": f"user{suffix}@deped.gov.ph",
+            "password": PASSWORD,
+            "role": role,
+        }
+        if admin_type:
+            payload["admin_type"] = admin_type
+
+        created = client.post("/api/v1/auth/register", json=payload)
+        assert created.status_code == 201, created.text
+
+        session = client.post(
+            "/api/v1/auth/verify-code",
+            json={"email": payload["email"], "code": code_from(mailbox)},
+        ).json()
+        return {"Authorization": f"Bearer {session['access_token']}"}
+
+    def test_a_school_head_cannot_manage_the_template(self, client, mailbox):
+        """`require_admin` let them upload and activate it."""
+        head = self.sign_in_as(
+            client, mailbox, role="administrator", admin_type="school_head", suffix="h"
+        )
+        refused = client.post("/api/v1/admin/report-templates", headers=head)
+        assert refused.status_code == 403, refused.text
+        assert "assessment coordinator" in refused.json()["error"]["message"].lower()
+
+    def test_a_school_head_cannot_assign_roles(self, client, mailbox):
+        """They could previously promote anyone, themselves included."""
+        head = self.sign_in_as(
+            client, mailbox, role="administrator", admin_type="school_head", suffix="h2"
+        )
+        refused = client.post(
+            f"/api/v1/auth/users/{uuid.uuid4()}/role",
+            params={"role": "administrator"},
+            headers=head,
+        )
+        assert refused.status_code == 403
+
+    def test_a_school_head_has_no_classes(self, client, mailbox):
+        """The spec gives them none, so there is nothing to scan or mark."""
+        head = self.sign_in_as(
+            client, mailbox, role="administrator", admin_type="school_head", suffix="h3"
+        )
+        assert client.get("/api/v1/classes", headers=head).status_code == 403
+
+    def test_an_assessment_coordinator_can_manage_the_template(self, client, mailbox):
+        """The same route, with the account the spec gives it to.
+
+        A 403 would mean the guard is wrong; anything else means it passed
+        authorisation and failed on the request body, which is what is being
+        checked here.
+        """
+        admin = self.sign_in_as(
+            client,
+            mailbox,
+            role="administrator",
+            admin_type="assessment_coordinator",
+            suffix="a",
+        )
+        allowed = client.post("/api/v1/admin/report-templates", headers=admin)
+        assert allowed.status_code != 403, allowed.text
+
+    def test_a_teacher_cannot_read_the_staff_list(self, client, mailbox):
+        teacher = self.sign_in_as(client, mailbox, role="subject_teacher", suffix="t")
+        assert client.get("/api/v1/auth/users", headers=teacher).status_code == 403
+
+    def test_a_teacher_can_reach_their_own_classes(self, client, mailbox):
+        teacher = self.sign_in_as(client, mailbox, role="subject_teacher", suffix="t2")
+        assert client.get("/api/v1/classes", headers=teacher).status_code == 200
+
+    def test_a_refusal_says_which_account_holds_it(self, client, mailbox):
+        """"Forbidden" leaves someone with nowhere to go."""
+        teacher = self.sign_in_as(client, mailbox, role="subject_teacher", suffix="t3")
+        refused = client.post("/api/v1/admin/report-templates", headers=teacher)
+        assert refused.status_code == 403
+        message = refused.json()["error"]["message"]
+        assert "assessment coordinator" in message.lower()

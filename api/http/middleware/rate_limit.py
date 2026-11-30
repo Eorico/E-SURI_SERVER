@@ -38,13 +38,47 @@ def is_exempt(path: str) -> bool:
     return path in EXEMPT_PATHS or path.startswith(EXEMPT_PREFIXES)
 
 
+#: Renewing or ending a session is not a credential attempt.
+SESSION_SUFFIXES = ("/auth/refresh", "/auth/logout")
+
+#: Routes that live under /auth but take and hand out no secret: public
+#: reference data for the sign-up form, your own profile, the staff list, a
+#: role assignment. These are ordinary reads and writes and are metered as
+#: such.
+#:
+#: Naming them is the point. The rule used to be `"/auth/" in path`, which also
+#: caught `GET /auth/signup-options` - fetched by the sign-up page before
+#: anyone has typed anything - and `GET /auth/me`, called by the route guard on
+#: every navigation. Opening a page spent the credential budget, so a first,
+#: correct sign-up was answered 429.
+#:
+#: This list is an exception to a rule that otherwise fails closed, so adding
+#: to it is a decision about what is safe to meter loosely. Anything not named
+#: here that writes under /auth gets the credential budget by default, which is
+#: the right way round: a new credential endpoint should not have to remember
+#: to opt in.
+NON_CREDENTIAL_AUTH_PATHS = ("/auth/signup-options", "/auth/me", "/auth/users")
+
+#: Methods that cannot change state, so cannot be a credential attempt.
+SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
+def _is_credential_attempt(path: str, method: str) -> bool:
+    """Whether this request should be metered on the tight AUTH budget."""
+    if "/auth/" not in path:
+        return False
+    if any(marker in path for marker in NON_CREDENTIAL_AUTH_PATHS):
+        return False
+    # A safe method under /auth that is not one of the named reads is still
+    # only a read; nothing is submitted, so there is nothing to guess.
+    return method.upper() not in SAFE_METHODS
+
+
 def tier_for(request: Request) -> RateLimitTier:
-    path = request.url.path
-    # Renewing or ending a session is not a credential attempt, so it does
-    # not share the sign-in budget.
-    if path.endswith("/auth/refresh") or path.endswith("/auth/logout"):
+    path = request.url.path.rstrip("/")
+    if path.endswith(SESSION_SUFFIXES):
         return RateLimitTier.SESSION
-    if "/auth/" in path:
+    if _is_credential_attempt(path, request.method):
         return RateLimitTier.AUTH
     if "/scan" in path or path.endswith("/submissions/upload"):
         return RateLimitTier.SCAN

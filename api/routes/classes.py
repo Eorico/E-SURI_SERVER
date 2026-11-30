@@ -7,7 +7,8 @@ import uuid
 from fastapi import APIRouter, Depends, status
 
 from api.controllers.workspace_controller import ClassController
-from api.core.security import Principal, require_coordinator, require_teacher
+from api.core.permissions import Permission
+from api.core.security import Principal, Requires
 from api.deps import get_class_service, get_learning_areas, get_schools, get_sections
 from api.repositories.school_repository import (
     LearningAreaRepository,
@@ -37,7 +38,7 @@ def controller(service: ClassService = Depends(get_class_service)) -> ClassContr
 
 @router.get("/school", response_model=SchoolOut | None)
 def school(
-    _: Principal = Depends(require_teacher), schools: SchoolRepository = Depends(get_schools)
+    _: Principal = Depends(Requires(Permission.CLASS_READ)), schools: SchoolRepository = Depends(get_schools)
 ) -> SchoolOut | None:
     record = schools.current()
     return SchoolOut.model_validate(record) if record else None
@@ -45,7 +46,7 @@ def school(
 
 @router.get("/learning-areas", response_model=list[LearningAreaOut])
 def learning_areas(
-    principal: Principal = Depends(require_teacher),
+    principal: Principal = Depends(Requires(Permission.CLASS_READ)),
     areas: LearningAreaRepository = Depends(get_learning_areas),
 ) -> list[LearningAreaOut]:
     records = (
@@ -59,7 +60,7 @@ def learning_areas(
 )
 def create_learning_area(
     payload: LearningAreaCreate,
-    principal: Principal = Depends(require_coordinator),
+    principal: Principal = Depends(Requires(Permission.SUBJECT_MANAGE)),
     areas: LearningAreaRepository = Depends(get_learning_areas),
 ) -> LearningAreaOut:
     """Add a subject.
@@ -93,7 +94,7 @@ def create_learning_area(
 @router.get("/sections", response_model=list[SectionOut])
 def sections(
     school_year: str,
-    principal: Principal = Depends(require_teacher),
+    principal: Principal = Depends(Requires(Permission.CLASS_READ)),
     repo: SectionRepository = Depends(get_sections),
 ) -> list[SectionOut]:
     records = (
@@ -106,7 +107,7 @@ def sections(
 
 @router.get("/classes", response_model=list[ClassOut])
 def list_classes(
-    principal: Principal = Depends(require_teacher),
+    principal: Principal = Depends(Requires(Permission.CLASS_READ)),
     ctrl: ClassController = Depends(controller),
 ) -> list[ClassOut]:
     return ctrl.list(principal)
@@ -115,7 +116,7 @@ def list_classes(
 @router.post("/classes", response_model=ClassOut, status_code=status.HTTP_201_CREATED)
 def create_class(
     payload: ClassCreate,
-    principal: Principal = Depends(require_teacher),
+    principal: Principal = Depends(Requires(Permission.CLASS_MANAGE)),
     ctrl: ClassController = Depends(controller),
 ) -> ClassOut:
     return ctrl.create(principal, payload)
@@ -124,7 +125,7 @@ def create_class(
 @router.get("/classes/{class_id}", response_model=ClassOut)
 def get_class(
     class_id: uuid.UUID,
-    principal: Principal = Depends(require_teacher),
+    principal: Principal = Depends(Requires(Permission.CLASS_READ)),
     ctrl: ClassController = Depends(controller),
 ) -> ClassOut:
     return ctrl.get(principal, class_id)
@@ -133,7 +134,7 @@ def get_class(
 @router.get("/classes/{class_id}/roster", response_model=list[StudentOut])
 def roster(
     class_id: uuid.UUID,
-    principal: Principal = Depends(require_teacher),
+    principal: Principal = Depends(Requires(Permission.CLASS_READ)),
     ctrl: ClassController = Depends(controller),
 ) -> list[StudentOut]:
     return ctrl.roster(principal, class_id)
@@ -143,7 +144,7 @@ def roster(
 def enroll(
     class_id: uuid.UUID,
     payload: EnrollRequest,
-    principal: Principal = Depends(require_teacher),
+    principal: Principal = Depends(Requires(Permission.CLASS_MANAGE)),
     ctrl: ClassController = Depends(controller),
 ) -> list[StudentOut]:
     return ctrl.enroll(principal, class_id, payload)

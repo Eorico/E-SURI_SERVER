@@ -89,7 +89,7 @@ def main() -> int:
 
     admin_type = AdminType(args.type)
     email = args.email.strip().lower()
-    username = (args.username or email.split("@")[0]).strip().lower()
+    username = (args.username or email.split("@")[0]).strip()
 
     db = get_database()
     profiles = ProfileRepository(db)

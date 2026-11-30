@@ -75,6 +75,68 @@ def validate_upload(data: bytes, declared_type: str | None) -> str:
     return detected
 
 
+def validate_avatar(data: bytes, declared_type: str | None) -> str:
+    """Same checks as a scan, with its own size limit and its own wording."""
+    if not data:
+        raise ValidationError("That file is empty.")
+    if len(data) > settings.MAX_AVATAR_BYTES:
+        raise ValidationError(
+            f"That photo is larger than {settings.MAX_AVATAR_BYTES // (1024 * 1024)}MB."
+        )
+
+    detected = sniff_image_type(data)
+    if detected is None or detected not in settings.ALLOWED_UPLOAD_TYPES:
+        raise ValidationError("Choose a JPEG, PNG or WebP image.")
+    if declared_type and declared_type.split(";")[0].strip() != detected:
+        logger.warning(
+            "avatar_type_mismatch", extra={"declared": declared_type, "detected": detected}
+        )
+    return detected
+
+
+def square_avatar(data: bytes) -> tuple[bytes, str]:
+    """Centre-crop to a square and shrink to AVATAR_EDGE_PX.
+
+    Cropped here rather than in CSS because the bytes are what gets stored:
+    a 4MB portrait held at full size to be displayed in an 80px circle costs
+    the cluster the same as a scan nobody will look at twice.
+
+    If OpenCV cannot read it, the original is stored unchanged - a photo that
+    will not shrink is still a photo the person chose.
+    """
+    try:
+        import cv2
+        import numpy as np
+
+        image = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
+        if image is None:
+            logger.info("avatar_unreadable")
+            return data, ""
+
+        height, width = image.shape[:2]
+        edge = min(height, width)
+        top = (height - edge) // 2
+        left = (width - edge) // 2
+        square = image[top : top + edge, left : left + edge]
+
+        target = settings.AVATAR_EDGE_PX
+        if edge != target:
+            # INTER_AREA when shrinking, INTER_CUBIC when a small photo has to
+            # be grown; using one for both leaves the other visibly soft.
+            interpolation = cv2.INTER_AREA if edge > target else cv2.INTER_CUBIC
+            square = cv2.resize(square, (target, target), interpolation=interpolation)
+
+        ok, encoded = cv2.imencode(
+            ".jpg", square, [int(cv2.IMWRITE_JPEG_QUALITY), settings.AVATAR_JPEG_QUALITY]
+        )
+        if not ok:
+            return data, ""
+        return encoded.tobytes(), "image/jpeg"
+    except Exception:  # noqa: BLE001 - keeping the photo matters more than shrinking it
+        logger.exception("avatar_resize_failed")
+        return data, ""
+
+
 def safe_segment(value: str) -> str:
     """Make a path segment that cannot escape its folder."""
     cleaned = _SAFE_SEGMENT.sub("-", value).strip("-.") or "item"
@@ -88,6 +150,9 @@ class ObjectStore(Protocol):
     #: signed URLs; GridFS cannot, so whatever holds the bytes is also what
     #: serves them.
     def open(self, bucket: str, path: str) -> tuple[bytes, str]: ...
+    #: Removing a file that is not there is not an error: the caller
+    #: wanted it gone, and it is.
+    def delete(self, bucket: str, path: str) -> None: ...
 
 
 class GridFsObjectStore:
@@ -146,6 +211,15 @@ class GridFsObjectStore:
             raise UpstreamError("Could not read the file.") from exc
         return data, str(metadata.get("contentType") or "application/octet-stream")
 
+    def delete(self, bucket: str, path: str) -> None:
+        try:
+            self._remove_existing(self._bucket(bucket), path)
+        except PyMongoError:
+            # The caller asked for it to be gone, and a file that cannot be
+            # removed is not worth failing their request over - it is already
+            # unreferenced.
+            logger.exception("storage_delete_failed", extra={"bucket": bucket})
+
     @staticmethod
     def _remove_existing(handle: GridFSBucket, path: str) -> None:
         for existing in handle.find({"filename": path}):
@@ -170,6 +244,9 @@ class InMemoryObjectStore:
         if data is None:
             raise NotFoundError("That file is no longer available.")
         return data, sniff_image_type(data) or "application/octet-stream"
+
+    def delete(self, bucket: str, path: str) -> None:
+        self.files.pop((bucket, path), None)
 
 
 class StorageService:
@@ -200,6 +277,28 @@ class StorageService:
     def upload_certificate(self, *, class_id: uuid.UUID, certificate_id: uuid.UUID, data: bytes) -> str:
         path = f"{class_id}/{certificate_id}.pdf"
         return self.store.upload(settings.CERTIFICATE_BUCKET, path, data, "application/pdf")
+
+    def upload_avatar(self, *, user_id: uuid.UUID, data: bytes, content_type: str) -> str:
+        """Store a profile photo, cropped square and shrunk.
+
+        The path is the user's id rather than a new name per upload, so a
+        replacement overwrites the old one instead of leaving it behind in the
+        cluster forever. Validation runs on what arrived, for the same reason
+        it does for a scan: the magic-byte check has to see the real file.
+        """
+        detected = validate_avatar(data, content_type)
+        stored, rewritten = square_avatar(data)
+        return self.store.upload(
+            settings.AVATAR_BUCKET, f"{user_id}.jpg", stored, rewritten or detected
+        )
+
+    def delete_avatar(self, *, user_id: uuid.UUID) -> None:
+        self.store.delete(settings.AVATAR_BUCKET, f"{user_id}.jpg")
+
+    def avatar_url(self, path: str) -> str:
+        return self.store.signed_url(
+            settings.AVATAR_BUCKET, path, settings.SIGNED_URL_TTL_SECONDS
+        )
 
     def scan_url(self, path: str) -> str:
         return self.store.signed_url(

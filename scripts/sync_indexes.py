@@ -32,6 +32,37 @@ from api.core.indexes import SCHEMA, ensure_indexes
 from api.core.mongo import get_database, ping
 
 
+def report_obsolete(db) -> None:
+    """Name indexes the cluster holds that the schema no longer declares.
+
+    `ensure_indexes` only ever creates, so renaming one - `uq_users_username`
+    to `uq_users_username_key`, say - leaves the old one behind, still enforced
+    and no longer described anywhere in the code. They are reported rather than
+    dropped: an index nobody declared might be one somebody added on purpose to
+    rescue a slow query, and dropping that from a script run during a deploy is
+    not a surprise worth risking.
+    """
+    declared = {spec.collection: {ix.document["name"] for ix in spec.indexes} for spec in SCHEMA}
+    stale: list[tuple[str, str]] = []
+
+    for collection, names in declared.items():
+        if collection not in db.list_collection_names():
+            continue
+        for found in db[collection].index_information():
+            if found != "_id_" and found not in names:
+                stale.append((collection, found))
+
+    if not stale:
+        return
+
+    print(f"\n{len(stale)} index(es) present but no longer declared:")
+    for collection, name in stale:
+        print(f"  {collection:<22} {name}")
+    print("\nIf it was renamed or removed, drop it:")
+    for collection, name in stale:
+        print(f"  db.{collection}.dropIndex({name!r})")
+
+
 def main() -> int:
     target = settings.MONGODB_URI
     # Never print a URI: an Atlas SRV string carries the password.
@@ -70,6 +101,7 @@ def main() -> int:
         print(f"  {collection:<22} {len(names):>2}  {', '.join(sorted(names))}")
 
     print(f"\nok - {sum(len(n) for n in created.values())} indexes in place")
+    report_obsolete(db)
     print("Next:  python scripts/seed.py        (the school, subjects and sections)")
     print("       python scripts/bootstrap_admin.py   (the first administrator)")
     return 0

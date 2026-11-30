@@ -15,20 +15,33 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, File, UploadFile, status
 from fastapi.security import HTTPAuthorizationCredentials
 
-from api.core.security import Principal, bearer_scheme, get_principal, require_admin
+from fastapi import Request
+
+from api.core.config import settings
+from api.core.exceptions import ValidationError
+from api.core.permissions import Permission
+from api.core.security import (
+    Principal,
+    Requires,
+    bearer_scheme,
+    get_principal,
+    remember_user,
+)
 from api.deps import (
     get_auth_service,
     get_departments,
+    get_storage,
     get_learning_areas,
     get_profiles,
     get_schools,
 )
-from api.models.enums import UserRole
+from api.models.enums import AdminType, UserRole
 from api.repositories.profile_repository import ProfileRepository
 from api.services.auth_service import AuthService, AuthSession
+from api.services.storage_service import StorageService
 from dto.common import Message
 from api.repositories.school_repository import (
     DepartmentRepository,
@@ -54,18 +67,46 @@ from dto.schemas import (
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
-def _session_response(session: AuthSession, profile) -> SessionOut:
+def _profile_out(
+    profile,
+    departments: DepartmentRepository | None = None,
+    storage: StorageService | None = None,
+) -> ProfileOut:
+    """A profile, with the department resolved and the photo link signed.
+
+    The document carries a department id and a storage path; neither is any
+    use to a browser. The name is looked up rather than denormalised, so
+    renaming a department does not leave five profiles claiming the old one,
+    and the photo URL is signed per response because it expires within the
+    hour.
+    """
+    dto = ProfileOut.model_validate(profile)
+    if departments is not None and dto.department_id is not None:
+        dto.department_name = departments.name_for(dto.department_id)
+    avatar_path = getattr(profile, "avatar_path", None)
+    if storage is not None and avatar_path:
+        dto.avatar_url = storage.avatar_url(avatar_path)
+    return dto
+
+
+def _session_response(session: AuthSession, profile, departments=None, storage=None) -> SessionOut:
     """One shape for both grants, so the client has a single thing to parse."""
     return SessionOut(
         access_token=session.access_token,
         refresh_token=session.refresh_token,
         expires_in=session.expires_in,
-        profile=ProfileOut.model_validate(profile),
+        profile=_profile_out(profile, departments, storage),
     )
 
 
 @router.post("/login", response_model=SessionOut)
-def login(payload: LoginRequest, service: AuthService = Depends(get_auth_service)) -> SessionOut:
+def login(
+    request: Request,
+    payload: LoginRequest,
+    service: AuthService = Depends(get_auth_service),
+    departments: DepartmentRepository = Depends(get_departments),
+    storage: StorageService = Depends(get_storage),
+) -> SessionOut:
     """Exchange credentials for a session.
 
     Takes an email address, or a username for administrators. Either way the
@@ -77,12 +118,17 @@ def login(payload: LoginRequest, service: AuthService = Depends(get_auth_service
     session, profile = service.sign_in(
         email=payload.email, username=payload.username, password=payload.password
     )
-    return _session_response(session, profile)
+    remember_user(request, profile.id, profile.username)
+    return _session_response(session, profile, departments, storage)
 
 
 @router.post("/verify-code", response_model=SessionOut)
 def verify_code(
-    payload: VerifyCodeRequest, service: AuthService = Depends(get_auth_service)
+    request: Request,
+    payload: VerifyCodeRequest,
+    service: AuthService = Depends(get_auth_service),
+    departments: DepartmentRepository = Depends(get_departments),
+    storage: StorageService = Depends(get_storage),
 ) -> SessionOut:
     """Finish a registration with the code that was emailed.
 
@@ -90,18 +136,26 @@ def verify_code(
     second step asking for the password they chose a moment ago.
     """
     session, profile = service.verify_signup_code(email=payload.email, code=payload.code)
-    return _session_response(session, profile)
+    remember_user(request, profile.id, profile.username)
+    return _session_response(session, profile, departments, storage)
 
 
 @router.post("/refresh", response_model=SessionOut)
-def refresh(payload: RefreshRequest, service: AuthService = Depends(get_auth_service)) -> SessionOut:
+def refresh(
+    request: Request,
+    payload: RefreshRequest,
+    service: AuthService = Depends(get_auth_service),
+    departments: DepartmentRepository = Depends(get_departments),
+    storage: StorageService = Depends(get_storage),
+) -> SessionOut:
     """Renew an expiring session.
 
     The profile is re-read on every refresh, so revoking an account takes effect
     within one token lifetime rather than whenever the user next signs in.
     """
     session, profile = service.refresh(refresh_token=payload.refresh_token)
-    return _session_response(session, profile)
+    remember_user(request, profile.id, profile.username)
+    return _session_response(session, profile, departments, storage)
 
 
 @router.post("/logout", response_model=Message)
@@ -207,8 +261,12 @@ def resend_signup_code(
 
 
 @router.get("/me", response_model=ProfileOut)
-def me(principal: Principal = Depends(get_principal)) -> ProfileOut:
-    return ProfileOut.model_validate(principal.profile)
+def me(
+    principal: Principal = Depends(get_principal),
+    departments: DepartmentRepository = Depends(get_departments),
+    storage: StorageService = Depends(get_storage),
+) -> ProfileOut:
+    return _profile_out(principal.profile, departments, storage)
 
 
 @router.patch("/me", response_model=ProfileOut)
@@ -216,18 +274,65 @@ def update_me(
     payload: ProfileUpdate,
     principal: Principal = Depends(get_principal),
     profiles: ProfileRepository = Depends(get_profiles),
+    departments: DepartmentRepository = Depends(get_departments),
+    storage: StorageService = Depends(get_storage),
 ) -> ProfileOut:
     changes = payload.model_dump(exclude_none=True)
     updated = profiles.update(principal.profile, **changes) if changes else principal.profile
-    return ProfileOut.model_validate(updated)
+    return _profile_out(updated, departments, storage)
+
+
+@router.put("/me/avatar", response_model=ProfileOut)
+async def set_avatar(
+    file: UploadFile = File(..., description="A JPEG, PNG or WebP photo"),
+    principal: Principal = Depends(get_principal),
+    profiles: ProfileRepository = Depends(get_profiles),
+    departments: DepartmentRepository = Depends(get_departments),
+    storage: StorageService = Depends(get_storage),
+) -> ProfileOut:
+    """Replace your own profile photo.
+
+    Your own, and only your own: the path is derived from the principal, not
+    from anything the request carries, so there is no user id to tamper with.
+    Uploading again overwrites the previous one rather than accumulating a
+    copy per change.
+    """
+    # One byte past the limit is enough to know it is over it, and avoids
+    # reading a 200MB file into memory to then reject it.
+    data = await file.read(settings.MAX_AVATAR_BYTES + 1)
+    if len(data) > settings.MAX_AVATAR_BYTES:
+        raise ValidationError(
+            f"That photo is larger than {settings.MAX_AVATAR_BYTES // (1024 * 1024)}MB."
+        )
+
+    path = storage.upload_avatar(
+        user_id=principal.id, data=data, content_type=file.content_type
+    )
+    updated = profiles.update(principal.profile, avatar_path=path)
+    return _profile_out(updated, departments, storage)
+
+
+@router.delete("/me/avatar", response_model=ProfileOut)
+def remove_avatar(
+    principal: Principal = Depends(get_principal),
+    profiles: ProfileRepository = Depends(get_profiles),
+    departments: DepartmentRepository = Depends(get_departments),
+    storage: StorageService = Depends(get_storage),
+) -> ProfileOut:
+    """Go back to initials."""
+    if principal.profile.avatar_path:
+        storage.delete_avatar(user_id=principal.id)
+    updated = profiles.update(principal.profile, avatar_path=None)
+    return _profile_out(updated, departments, storage)
 
 
 @router.get("/users", response_model=list[ProfileOut])
 def list_users(
-    _: Principal = Depends(require_admin),
+    _: Principal = Depends(Requires(Permission.USER_READ)),
     profiles: ProfileRepository = Depends(get_profiles),
+    departments: DepartmentRepository = Depends(get_departments),
 ) -> list[ProfileOut]:
-    return [ProfileOut.model_validate(p) for p in profiles.list()]
+    return [_profile_out(p, departments) for p in profiles.list()]
 
 
 @router.post("/users/{user_id}/role", response_model=ProfileOut)
@@ -235,10 +340,22 @@ def assign_role(
     user_id: uuid.UUID,
     role: UserRole,
     learning_area_id: uuid.UUID | None = None,
-    _: Principal = Depends(require_admin),
+    admin_type: AdminType | None = None,
+    department_id: uuid.UUID | None = None,
+    _: Principal = Depends(Requires(Permission.ROLE_ASSIGN)),
     service: AuthService = Depends(get_auth_service),
 ) -> ProfileOut:
-    """Administrator action: promote a colleague and scope them if needed."""
+    """Administrator action: promote a colleague and scope them if needed.
+
+    Making someone an administrator needs `admin_type` - which of the three
+    kinds they are - and a master teacher needs `department_id` as well.
+    """
     return ProfileOut.model_validate(
-        service.assign_role(user_id=user_id, role=role, learning_area_id=learning_area_id)
+        service.assign_role(
+            user_id=user_id,
+            role=role,
+            learning_area_id=learning_area_id,
+            admin_type=admin_type,
+            department_id=department_id,
+        )
     )

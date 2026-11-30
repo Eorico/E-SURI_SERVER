@@ -180,8 +180,24 @@ class Scanner:
     # --- internals --------------------------------------------------------
     @staticmethod
     def _decode(image_bytes: bytes) -> np.ndarray:
+        """Bytes to a grayscale image, or a refusal the caller can report.
+
+        Both guards are needed and neither is redundant. An empty buffer makes
+        `imdecode` *raise* - `!buf.empty()` is an assertion inside OpenCV, not
+        a return value - so checking the result for None afterwards never runs.
+        Non-empty rubbish takes the other path and returns None. Left unguarded,
+        an upload that is not an image reaches the teacher as a 500 and a stack
+        trace instead of "that file is not a readable image".
+        """
+        if not image_bytes:
+            raise SheetNotFoundError("That file is empty.")
+
         buffer = np.frombuffer(image_bytes, dtype=np.uint8)
-        image = cv2.imdecode(buffer, cv2.IMREAD_GRAYSCALE)
+        try:
+            image = cv2.imdecode(buffer, cv2.IMREAD_GRAYSCALE)
+        except cv2.error as exc:
+            raise SheetNotFoundError("That file is not a readable image.") from exc
+
         if image is None:
             raise SheetNotFoundError("That file is not a readable image.")
         return image

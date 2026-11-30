@@ -21,7 +21,7 @@ has no equivalent to borrow:
   inside an array, so these are validated on the document - see `_unique_by` in
   `api/models/documents.py`.
 
-A note on unique indexes over optional fields: `users.username` and
+A note on unique indexes over optional fields: `users.username_key` and
 `users.email` are both optional and both unique. A plain unique index would
 allow exactly one document without the field, because MongoDB indexes a missing
 value as null and null collides with null - so every account registered without
@@ -82,8 +82,11 @@ SCHEMA: tuple[CollectionIndexes, ...] = (
     ]),
     CollectionIndexes("users", [
         # Sign-in reads one of these two on every attempt.
-        _ix(("username", ASCENDING), name="uq_users_username", unique=True,
-            partialFilterExpression={"username": _PRESENT}),
+        # On the lowercase key, not on `username` itself: the name is stored as
+        # typed, so indexing it would let "Admin_Eorico" and "admin_eorico"
+        # both exist and then make sign-in ambiguous.
+        _ix(("username_key", ASCENDING), name="uq_users_username_key", unique=True,
+            partialFilterExpression={"username_key": _PRESENT}),
         _ix(("email", ASCENDING), name="uq_users_email", unique=True,
             partialFilterExpression={"email": _PRESENT}),
         _ix(("role", ASCENDING), name="ix_users_role"),

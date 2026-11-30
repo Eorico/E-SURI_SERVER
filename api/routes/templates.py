@@ -14,7 +14,8 @@ from fastapi import APIRouter, Depends, File, Form, UploadFile, status
 
 from api.core.config import settings
 from api.core.exceptions import ValidationError
-from api.core.security import Principal, require_admin
+from api.core.permissions import Permission
+from api.core.security import Principal, Requires
 from api.deps import get_audit, get_template_service
 from api.repositories.audit_repository import AuditRepository
 from api.services.template_service import TemplateService
@@ -31,7 +32,7 @@ router = APIRouter(prefix="/admin/report-templates", tags=["report templates"])
 
 @router.get("", response_model=list[ReportTemplateOut])
 def list_templates(
-    _: Principal = Depends(require_admin),
+    _: Principal = Depends(Requires(Permission.TEMPLATE_READ)),
     service: TemplateService = Depends(get_template_service),
 ) -> list[ReportTemplateOut]:
     return [ReportTemplateOut.model_validate(t) for t in service.list()]
@@ -40,7 +41,7 @@ def list_templates(
 @router.get("/{template_id}", response_model=ReportTemplateDetail)
 def get_template(
     template_id: uuid.UUID,
-    _: Principal = Depends(require_admin),
+    _: Principal = Depends(Requires(Permission.TEMPLATE_READ)),
     service: TemplateService = Depends(get_template_service),
 ) -> ReportTemplateDetail:
     """The full mapping, so an administrator can review what was detected."""
@@ -53,7 +54,7 @@ async def upload_template(
     school_year: str = Form(..., min_length=4, max_length=16),
     grade_level: int = Form(11, ge=7, le=12),
     name: str | None = Form(None, max_length=160),
-    principal: Principal = Depends(require_admin),
+    principal: Principal = Depends(Requires(Permission.TEMPLATE_MANAGE)),
     service: TemplateService = Depends(get_template_service),
     audit: AuditRepository = Depends(get_audit),
 ) -> ReportTemplateDetail:
@@ -94,7 +95,7 @@ async def upload_template(
 @router.post("/{template_id}/activate", response_model=ReportTemplateOut)
 def activate(
     template_id: uuid.UUID,
-    principal: Principal = Depends(require_admin),
+    principal: Principal = Depends(Requires(Permission.TEMPLATE_MANAGE)),
     service: TemplateService = Depends(get_template_service),
     audit: AuditRepository = Depends(get_audit),
 ) -> ReportTemplateOut:
@@ -112,7 +113,7 @@ def activate(
 @router.post("/{template_id}/archive", response_model=ReportTemplateOut)
 def archive(
     template_id: uuid.UUID,
-    _: Principal = Depends(require_admin),
+    _: Principal = Depends(Requires(Permission.TEMPLATE_MANAGE)),
     service: TemplateService = Depends(get_template_service),
 ) -> ReportTemplateOut:
     return ReportTemplateOut.model_validate(service.archive(template_id))
@@ -121,7 +122,7 @@ def archive(
 @router.post("/{template_id}/remap", response_model=ReportTemplateDetail)
 def remap(
     template_id: uuid.UUID,
-    _: Principal = Depends(require_admin),
+    _: Principal = Depends(Requires(Permission.TEMPLATE_MANAGE)),
     service: TemplateService = Depends(get_template_service),
 ) -> ReportTemplateDetail:
     """Re-read the stored workbook — useful after adding an OpenAI key."""
@@ -132,7 +133,7 @@ def remap(
 def override_mapping(
     template_id: uuid.UUID,
     payload: MappingOverrideIn,
-    principal: Principal = Depends(require_admin),
+    principal: Principal = Depends(Requires(Permission.TEMPLATE_MANAGE)),
     service: TemplateService = Depends(get_template_service),
     audit: AuditRepository = Depends(get_audit),
 ) -> ReportTemplateDetail:
@@ -151,7 +152,7 @@ def override_mapping(
 @router.post("/{template_id}/dry-run", response_model=TemplateDryRunOut)
 def dry_run(
     template_id: uuid.UUID,
-    _: Principal = Depends(require_admin),
+    _: Principal = Depends(Requires(Permission.TEMPLATE_MANAGE)),
     service: TemplateService = Depends(get_template_service),
 ) -> TemplateDryRunOut:
     """Re-prove a stored mapping without changing anything."""
