@@ -15,9 +15,9 @@ import uuid
 
 import pytest
 
-import api.models.documents as D
-from api.models.enums import AdminType, RoleName, UserRole
-from api.repositories.profile_repository import ProfileRepository
+from api.identity.domain.account import AdministratorProfile, CoordinatorAssignment, Profile
+from api.identity.domain.roles import AdminType, RoleName, UserRole
+from api.identity.infrastructure.profile_repository import ProfileRepository
 
 STORED = {
     (UserRole.subject_teacher, None): "teacher/subject-teacher",
@@ -28,19 +28,19 @@ STORED = {
 }
 
 
-def _profile(role: UserRole, kind: AdminType | None = None, **extra) -> D.Profile:
+def _profile(role: UserRole, kind: AdminType | None = None, **extra) -> Profile:
     details = None
     if kind is not None:
-        details = D.AdministratorProfile(
+        details = AdministratorProfile(
             admin_type=kind,
             department_id=uuid.uuid4() if kind is AdminType.master_teacher else None,
         )
     assignment = (
-        D.CoordinatorAssignment(learning_area_id=uuid.uuid4())
+        CoordinatorAssignment(learning_area_id=uuid.uuid4())
         if role is UserRole.subject_coordinator
         else None
     )
-    return D.Profile(
+    return Profile(
         role=role,
         last_name="Teves",
         first_name="Danielle",
@@ -109,7 +109,7 @@ def test_a_profile_is_stored_with_its_full_role(parts, text):
 def test_a_stored_profile_reads_back_the_same(parts, text):
     original = _profile(*parts)
 
-    restored = D.Profile.model_validate(original.to_bson())
+    restored = Profile.model_validate(original.to_bson())
 
     assert (restored.role, restored.admin_type) == parts
     assert restored.department_id == original.department_id
@@ -125,7 +125,7 @@ def test_a_document_written_before_the_change_still_reads():
         "administrator_profile": {"role": "administrator", "admin_type": "school_head"},
     }
 
-    profile = D.Profile.model_validate(legacy)
+    profile = Profile.model_validate(legacy)
 
     assert profile.admin_type is AdminType.school_head
     assert profile.to_bson()["role"] == "administrator/school-head"
@@ -141,7 +141,7 @@ def test_changing_the_kind_rewrites_the_stored_role(db):
 
     profiles.update(
         profile,
-        administrator_profile=D.AdministratorProfile(admin_type=AdminType.assessment_coordinator),
+        administrator_profile=AdministratorProfile(admin_type=AdminType.assessment_coordinator),
     )
 
     stored = db["users"].find_one({"_id": str(profile.id)})

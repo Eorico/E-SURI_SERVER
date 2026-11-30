@@ -13,9 +13,9 @@ import uuid
 
 import pytest
 
-from api.core.config import settings
-from api.core.exceptions import ValidationError
-from api.services.storage_service import (
+from api.shared.domain.errors import ValidationError
+from api.shared.infrastructure.config import settings
+from api.shared.infrastructure.storage import (
     InMemoryObjectStore,
     StorageService,
     square_avatar,

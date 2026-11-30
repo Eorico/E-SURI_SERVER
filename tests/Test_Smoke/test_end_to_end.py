@@ -19,12 +19,12 @@ import mongomock
 import pytest
 from fastapi.testclient import TestClient
 
-from api.core.config import settings
-from api.core.mongo import get_db
-from api.deps import get_storage
 from api.main import create_app
-from api.services.mail_service import NullMailer
-from api.services.storage_service import InMemoryObjectStore, StorageService
+from api.shared.infrastructure.config import settings
+from api.shared.infrastructure.mail import NullMailer
+from api.shared.infrastructure.mongo import get_db
+from api.shared.infrastructure.storage import InMemoryObjectStore, StorageService
+from api.shared.interface.dependencies import get_storage
 
 PASSWORD = "a-long-enough-pass-1!"
 EMAIL = "maria@deped.gov.ph"
@@ -53,7 +53,7 @@ def client(monkeypatch, mailbox) -> TestClient:
 
     # The mailer is built inside the service, so it is replaced where it is
     # built rather than injected through the route.
-    monkeypatch.setattr("api.services.auth_service.build_mailer", lambda: mailbox)
+    monkeypatch.setattr("api.identity.application.auth_service.build_mailer", lambda: mailbox)
 
     with TestClient(app) as started:
         started.database = database
@@ -297,7 +297,7 @@ def test_a_file_link_needs_a_signed_token(client):
 
 def test_a_signed_link_serves_the_bytes(client):
     """The replacement for a storage provider's signed URL."""
-    from api.core.tokens import issue_file_token
+    from api.identity.infrastructure.tokens import issue_file_token
 
     store = InMemoryObjectStore()
     store.upload("answer-sheets", "a/b.jpg", b"\xff\xd8\xff" + b"jpeg", "image/jpeg")
@@ -314,7 +314,7 @@ def test_a_signed_link_serves_the_bytes(client):
 
 
 def test_a_signed_link_to_a_missing_file_is_a_404(client):
-    from api.core.tokens import issue_file_token
+    from api.identity.infrastructure.tokens import issue_file_token
 
     token = issue_file_token(bucket="answer-sheets", path="gone.jpg", expires_in=600)
     assert client.get(f"/api/v1/files/{token}").status_code == 404

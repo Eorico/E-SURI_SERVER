@@ -13,12 +13,12 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from api.core.config import settings
-from api.core.exceptions import register_exception_handlers
-from api.core.logging import configure_logging, get_logger
-from api.core.mongo import ping, reset_client
-from api.http import middleware
-from api.routes import register
+from api.routers import register
+from api.shared.infrastructure.config import settings
+from api.shared.infrastructure.logging import configure_logging, get_logger
+from api.shared.infrastructure.mongo import ping, reset_client
+from api.shared.interface import middleware
+from api.shared.interface.error_handlers import register_exception_handlers
 
 logger = get_logger(__name__)
 

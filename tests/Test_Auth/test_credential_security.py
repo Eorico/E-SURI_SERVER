@@ -15,14 +15,18 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from api.core.config import settings
-from api.core.exceptions import AuthenticationError
-from api.core.passwords import hash_password, verify_password, waste_a_verification
-from api.models import documents as D
-from api.models.enums import UserRole
-from api.repositories.auth_repository import EmailTokenRepository, SessionRepository
-from api.repositories.profile_repository import ProfileRepository
-from api.services.auth_service import MongoAuthGateway
+from api.identity.application.auth_service import MongoAuthGateway
+from api.identity.domain.account import Profile
+from api.identity.domain.roles import UserRole
+from api.identity.infrastructure.passwords import (
+    hash_password,
+    verify_password,
+    waste_a_verification,
+)
+from api.identity.infrastructure.profile_repository import ProfileRepository
+from api.identity.infrastructure.session_repository import EmailTokenRepository, SessionRepository
+from api.shared.domain.errors import AuthenticationError
+from api.shared.infrastructure.config import settings
 
 PASSWORD = "the-real-password-1"
 
@@ -37,9 +41,9 @@ def gateway(db) -> MongoAuthGateway:
 
 
 @pytest.fixture
-def account(db) -> D.Profile:
+def account(db) -> Profile:
     return ProfileRepository(db).add(
-        D.Profile(
+        Profile(
             last_name="Dela Cruz",
             first_name="Maria",
             username="mdelacruz",
@@ -105,7 +109,7 @@ class TestEnumeration:
                 call()
             return (time.perf_counter() - started) * 1000
 
-        from api.services.auth_service import AuthService
+        from api.identity.application.auth_service import AuthService
 
         unknown = timed(
             lambda: AuthService(
@@ -220,7 +224,7 @@ class TestPasswords:
     def test_a_short_password_is_refused_at_the_hashing_layer(self):
         """The length rule lives here as well as in the DTO, so no path into
         the system - a script, a seed - can store one the form would reject."""
-        from api.core.exceptions import ValidationError
+        from api.shared.domain.errors import ValidationError
 
         with pytest.raises(ValidationError):
             hash_password("short")
@@ -233,7 +237,7 @@ class TestPrivilege:
     def test_the_self_service_form_cannot_change_a_role(self):
         """`PATCH /auth/me` splats this DTO over the caller's own profile, so
         anything it accepts is something a teacher can set on themselves."""
-        from dto.schemas import ProfileUpdate
+        from api.identity.interface.schemas import ProfileUpdate
 
         allowed = set(ProfileUpdate.model_fields)
         forbidden = {
@@ -255,13 +259,13 @@ class TestPrivilege:
         """Forbidding extras is what makes the list above exhaustive."""
         import pydantic
 
-        from dto.schemas import ProfileUpdate
+        from api.identity.interface.schemas import ProfileUpdate
 
         with pytest.raises(pydantic.ValidationError):
             ProfileUpdate(first_name="Maria", role="administrator")
 
     def test_a_profile_response_never_carries_a_credential(self):
-        from dto.schemas import ProfileOut
+        from api.identity.interface.schemas import ProfileOut
 
         published = set(ProfileOut.model_fields)
         assert "password_hash" not in published
@@ -274,7 +278,7 @@ class TestPrivilege:
 # --------------------------------------------------------------------------- #
 class TestResponseHeaders:
     def test_the_api_forbids_everything_it_can(self):
-        from api.http.middleware.security_headers import API_CSP, BASE_HEADERS
+        from api.shared.interface.middleware.security_headers import API_CSP, BASE_HEADERS
 
         assert "default-src 'none'" in API_CSP
         assert "frame-ancestors 'none'" in API_CSP
@@ -285,7 +289,7 @@ class TestResponseHeaders:
     def test_authenticated_json_is_never_cached_by_a_browser(self):
         """Server-side caching is one thing; letting a shared proxy hold one
         teacher's data and hand it to the next is another."""
-        from api.http.middleware.security_headers import BASE_HEADERS
+        from api.shared.interface.middleware.security_headers import BASE_HEADERS
 
         assert BASE_HEADERS["Cache-Control"] == "no-store"
 
@@ -295,19 +299,19 @@ class TestResponseHeaders:
 # --------------------------------------------------------------------------- #
 class TestRateLimitExemptions:
     def test_liveness_is_free_because_it_touches_nothing(self):
-        from api.http.middleware.rate_limit import is_exempt
+        from api.shared.interface.middleware.rate_limit import is_exempt
 
         assert is_exempt("/api/v1/health")
 
     def test_readiness_is_metered_because_it_reaches_the_database(self):
         """It was exempt by prefix, which left an unauthenticated endpoint
         anyone could use to make the cluster do work."""
-        from api.http.middleware.rate_limit import is_exempt
+        from api.shared.interface.middleware.rate_limit import is_exempt
 
         assert not is_exempt("/api/v1/health/ready")
 
     def test_no_auth_route_is_exempt(self):
-        from api.http.middleware.rate_limit import is_exempt
+        from api.shared.interface.middleware.rate_limit import is_exempt
 
         for path in (
             "/api/v1/auth/login",
@@ -331,7 +335,7 @@ def test_no_secret_has_a_usable_default():
     """A default signing key would mean every deployment that forgot to set one
     shared it - and anyone could mint a token for any account."""
     assert settings.JWT_SECRET != ""  # set by the test fixture
-    from api.core.config import Settings
+    from api.shared.infrastructure.config import Settings
 
     assert Settings.model_fields["JWT_SECRET"].default == ""
     assert Settings.model_fields["SMTP_PASSWORD"].default == ""
@@ -341,7 +345,7 @@ def test_no_secret_has_a_usable_default():
 def test_production_refuses_a_weak_signing_key():
     import pydantic
 
-    from api.core.config import Settings
+    from api.shared.infrastructure.config import Settings
 
     with pytest.raises(pydantic.ValidationError):
         Settings(
@@ -354,7 +358,7 @@ def test_production_refuses_a_weak_signing_key():
 def test_production_refuses_a_local_cluster():
     import pydantic
 
-    from api.core.config import Settings
+    from api.shared.infrastructure.config import Settings
 
     with pytest.raises(pydantic.ValidationError):
         Settings(

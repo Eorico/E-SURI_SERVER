@@ -23,19 +23,52 @@ production without at least 32 characters.
 python -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
-## Layers
+## Architecture — Domain-Driven Design
+
+The backend is split into **bounded contexts**, one package each, and every
+context has the same four layers:
 
 ```
-routes -> controllers -> services -> repositories -> documents
-                      \-> utils/omr (scanning, sheets, EQWART, certificates)
+api/
+  main.py            app factory            routers.py   which routers exist
+  shared/            the shared kernel: base entity, errors, audit trail,
+                     config, MongoDB, cache, logging, storage, mail, middleware
+  identity/          accounts, roles (RoleName), permissions, sessions, sign-in
+  school/            school, departments, terms, learning areas, sections,
+                     learners, enrolments, classes
+  assessment/        assessments, answer keys, the answer-sheet layout and PDF
+  scanning/          submissions, responses, the OMR scanner
+  reporting/         item analysis, mastery, EQWART reports, report templates
+  certificates/      certificates and what earns one
+
+<context>/
+  domain/            entities, value objects, enums and rules — no FastAPI, no MongoDB
+  application/       use cases (services) that coordinate the domain
+  infrastructure/    MongoDB repositories and other adapters (scanner, workbook, AI)
+  interface/         HTTP: routes, controllers, request/response schemas, dependencies
 ```
 
-- Routes do HTTP only; services hold the rules; repositories are the only DB code.
-- `MongoRepository[T]` holds shared CRUD once (DRY); concrete repos subclass it
-  (OCP). `EmbeddedRepository[T]` does the same for an array inside another
-  document.
-- Services depend on Protocols (`AuthGateway`, `ObjectStore`, `Repository`), wired
-  in `api/deps.py` (DIP) — which is what lets the tests run with no network.
+Dependencies point inward: `interface -> application -> domain`, and
+`infrastructure` implements what the application needs. A context may use
+another context's domain (a class has a teacher, so `school` reads `identity`),
+never the reverse direction through the layers.
+
+- **Single responsibility.** Routes and controllers do HTTP only; services hold
+  the use cases; entities hold their own rules; repositories are the only
+  database code.
+- **Open/closed.** `MongoRepository[T]` holds shared CRUD once and each
+  repository adds only its own queries; new routers are registered in
+  `routers.py` without touching the app factory; a new domain error is answered
+  by its parent's HTTP status without being listed.
+- **Liskov / interface segregation.** Services depend on narrow Protocols
+  (`AuthGateway`, `ObjectStore`, `Repository`) that the Mongo and in-memory
+  implementations both satisfy.
+- **Dependency inversion.** Each context's `interface/dependencies.py` wires its
+  services from repositories, so nothing constructs its own collaborators —
+  which is what lets the tests run with no network.
+- **DRY.** One base entity (`Doc`), one sub-document base (`EmbeddedDoc`), one
+  repository base, one error-to-status table, one encoding for inserts and
+  updates (`Doc.changes_payload`).
 
 ## Setup
 
@@ -113,7 +146,7 @@ the other.
 
 Identifiers stay `uuid.UUID` in Python, stored as their 36-character string
 rather than BSON binary. The reason is in `_bson_safe` in
-`api/models/documents.py`: the suite runs against `mongomock`, which refuses a
+`api/shared/domain/model.py`: the suite runs against `mongomock`, which refuses a
 custom `uuidRepresentation`, so binary ids would have meant shipping the data
 layer with no test behind it. They are also legible in the Atlas console, which
 matters for a system that gets administered by hand.
@@ -184,12 +217,13 @@ cluster as the records. Two consequences:
   the frontend's origin.
 
 Swapping to S3 or Cloudflare R2 later is one class: implement `ObjectStore`
-(`upload`, `signed_url`, `open`) and change the provider in `api/deps.py`.
+(`upload`, `signed_url`, `open`) and change the provider in
+`api/shared/interface/dependencies.py`.
 
 ## Caching
 
 Reads that barely change are served from an in-process cache
-(`api/core/cache.py`). A warm dashboard load makes **zero** round trips to the
+(`api/shared/infrastructure/cache.py`). A warm dashboard load makes **zero** round trips to the
 cluster, against ten cold — at a realistic 40ms away that is 400ms of waiting
 removed from every page.
 
@@ -300,7 +334,7 @@ uvicorn api.main:app --reload
 
 Swagger at http://localhost:8000/docs; health at `GET /api/v1/health`, which
 reports the round-trip time to the cluster as well as the verdict.
-Run from the repository root so `api/`, `dto/`, `db/` and `utils/` all resolve.
+Run from `backend/` so `api/` and `db/` both resolve.
 
 ## Tests
 
@@ -321,7 +355,7 @@ No cluster, network or credentials required. 319 tests, in six groups:
 
 ## Who may do what
 
-Authorisation is a permission check, not a role check. `api/core/permissions.py`
+Authorisation is a permission check, not a role check. `api/identity/domain/permissions.py`
 holds the one grant table; a route asks for the capability it needs
 (`Requires(Permission.TEMPLATE_MANAGE)`) rather than for a role that happens to
 have it.

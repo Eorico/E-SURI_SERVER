@@ -17,26 +17,22 @@ import uuid
 
 import pytest
 
-from api.core.exceptions import AuthenticationError, ConflictError
-from api.models import documents as D
-from api.models.documents import PURPOSE_RESET, PURPOSE_SIGNUP
-from api.models.enums import AdminType, UserRole
-from api.repositories.auth_repository import (
+from api.identity.application.auth_service import AuthService, MongoAuthGateway
+from api.identity.domain.account import Profile
+from api.identity.domain.roles import AdminType, UserRole
+from api.identity.domain.session import PURPOSE_RESET, PURPOSE_SIGNUP
+from api.identity.infrastructure.profile_repository import (
+    CoordinatorAssignmentRepository,
+    ProfileRepository,
+)
+from api.identity.infrastructure.session_repository import (
     MAX_CODE_ATTEMPTS,
     EmailTokenRepository,
     SessionRepository,
 )
-from api.repositories.profile_repository import (
-    CoordinatorAssignmentRepository,
-    ProfileRepository,
-)
-from api.repositories.school_repository import LearningAreaRepository, SchoolRepository
-from api.services.auth_service import AuthService, MongoAuthGateway
-from api.services.mail_service import (
-    NullMailer,
-    confirmation_message,
-    password_reset_message,
-)
+from api.school.infrastructure.school_repository import LearningAreaRepository, SchoolRepository
+from api.shared.domain.errors import AuthenticationError, ConflictError
+from api.shared.infrastructure.mail import NullMailer, confirmation_message, password_reset_message
 
 PASSWORD = "a-long-enough-pass-1!"
 EMAIL = "maria@deped.gov.ph"
@@ -60,7 +56,7 @@ def service(db) -> AuthService:
     )
 
 
-def register(service: AuthService, **overrides) -> D.Profile:
+def register(service: AuthService, **overrides) -> Profile:
     payload = dict(
         last_name="Dela Cruz",
         first_name="Maria",
@@ -188,7 +184,7 @@ class TestRegistration:
         assert service.mailer.sent == []
 
     def test_a_coordinator_must_be_scoped_to_a_subject(self, service):
-        from api.core.exceptions import ValidationError
+        from api.shared.domain.errors import ValidationError
 
         with pytest.raises(ValidationError):
             register(service, role=UserRole.subject_coordinator)
@@ -326,7 +322,7 @@ class TestSignIn:
 
     def test_a_deactivated_account_gets_no_session(self, service):
         """The school's own notion of active staff, on top of the password."""
-        from api.core.exceptions import PermissionDeniedError
+        from api.shared.domain.errors import PermissionDeniedError
 
         profile = register(service, require_confirmation=False)
         service.set_active(profile.id, False)

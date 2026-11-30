@@ -14,14 +14,14 @@ from __future__ import annotations
 
 import pytest
 
-from api.models.enums import InstructionalAssistance, MasteryLevel
-from utils.omr.mastery import (
+from api.reporting.domain.mastery import (
     instructional_assistance,
     mastery_level,
     proficient_cut_score,
     score_band,
     score_band_bounds,
 )
+from api.reporting.domain.model import InstructionalAssistance, MasteryLevel
 
 
 # --------------------------------------------------------------------------- #

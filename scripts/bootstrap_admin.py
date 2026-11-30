@@ -30,20 +30,20 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from api.core.config import settings
-from api.core.mongo import get_database, ping
-from api.models.enums import AdminType, UserRole
-from api.repositories.auth_repository import EmailTokenRepository, SessionRepository
-from api.repositories.profile_repository import (
+from api.shared.infrastructure.config import settings
+from api.shared.infrastructure.mongo import get_database, ping
+from api.identity.domain.roles import AdminType, UserRole
+from api.identity.infrastructure.session_repository import EmailTokenRepository, SessionRepository
+from api.identity.infrastructure.profile_repository import (
     CoordinatorAssignmentRepository,
     ProfileRepository,
 )
-from api.repositories.school_repository import (
+from api.school.infrastructure.school_repository import (
     DepartmentRepository,
     LearningAreaRepository,
     SchoolRepository,
 )
-from api.services.auth_service import AuthService, MongoAuthGateway
+from api.identity.application.auth_service import AuthService, MongoAuthGateway
 
 MIN_PASSWORD = 12
 

@@ -13,7 +13,7 @@ import re
 
 import pytest
 
-from api.core.logging import (
+from api.shared.infrastructure.logging import (
     JsonFormatter,
     PrettyFormatter,
     colour_supported,
@@ -196,14 +196,14 @@ class TestRedaction:
 # --------------------------------------------------------------------------- #
 class TestFormatChoice:
     def test_development_gets_the_readable_one(self, monkeypatch):
-        from api.core.config import Settings
+        from api.shared.infrastructure.config import Settings
 
         settings = Settings(ENVIRONMENT="development", JWT_SECRET="x" * 48)
         assert settings.LOG_FORMAT == "pretty"
 
     def test_production_gets_the_parseable_one(self):
         """A log aggregator cannot do anything with colour codes."""
-        from api.core.config import Settings
+        from api.shared.infrastructure.config import Settings
 
         settings = Settings(
             ENVIRONMENT="production",
@@ -213,7 +213,7 @@ class TestFormatChoice:
         assert settings.LOG_FORMAT == "json"
 
     def test_it_can_be_forced_either_way(self):
-        from api.core.config import Settings
+        from api.shared.infrastructure.config import Settings
 
         for mode in ("pretty", "json"):
             settings = Settings(
@@ -236,7 +236,7 @@ def test_uvicorns_access_logger_is_silenced():
     Ours knows the correlation id and the real duration, so uvicorn's is turned
     off - otherwise every request appears twice.
     """
-    from api.core.logging import configure_logging
+    from api.shared.infrastructure.logging import configure_logging
 
     configure_logging("INFO", fmt="pretty")
     access_logger = logging.getLogger("uvicorn.access")
@@ -246,7 +246,7 @@ def test_uvicorns_access_logger_is_silenced():
 
 def test_the_chatty_libraries_are_raised_to_warning():
     """`httpx2` prints a line per request and would bury the access log."""
-    from api.core.logging import configure_logging
+    from api.shared.infrastructure.logging import configure_logging
 
     configure_logging("INFO", fmt="pretty")
     for name in ("httpx", "httpx2", "watchfiles", "pymongo"):

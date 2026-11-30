@@ -13,8 +13,9 @@ import uuid
 
 import pytest
 
-from api.models import documents as D
-from api.models.enums import AdminType, RoleName, TermStatus, UserRole
+from api.identity.domain.account import AdministratorProfile, Profile
+from api.identity.domain.roles import AdminType, RoleName, UserRole
+from api.school.domain.model import TermStatus
 from db import seed_data
 
 
@@ -43,10 +44,10 @@ def test_administrator_details_cannot_be_attached_to_anyone_else():
     It decides whose reports someone can read, so attaching it to a teacher
     would be a privilege escalation rather than a tidiness problem.
     """
-    details = D.AdministratorProfile(admin_type=AdminType.school_head)
+    details = AdministratorProfile(admin_type=AdminType.school_head)
     for role in (UserRole.subject_teacher, UserRole.subject_coordinator):
         with pytest.raises(Exception):
-            D.Profile(
+            Profile(
                 last_name="A", first_name="B", role=role, administrator_profile=details
             )
 
@@ -55,14 +56,14 @@ def test_administrator_details_cannot_be_attached_to_anyone_else():
 # Who reaches what                                                           #
 # --------------------------------------------------------------------------- #
 def principal_for(admin_type: AdminType | None, department_id=None):
-    from api.core.security import CurrentUser, Principal
+    from api.identity.interface.security import CurrentUser, Principal
 
     details = (
-        D.AdministratorProfile(admin_type=admin_type, department_id=department_id)
+        AdministratorProfile(admin_type=admin_type, department_id=department_id)
         if admin_type
         else None
     )
-    profile = D.Profile(
+    profile = Profile(
         last_name="Dela Cruz",
         first_name="Maria",
         role=UserRole.administrator if admin_type else UserRole.subject_teacher,
@@ -126,21 +127,21 @@ class TestAdministratorRegistration:
 
     @pytest.fixture
     def service(self, db):
-        from api.repositories.auth_repository import (
+        from api.identity.infrastructure.session_repository import (
             EmailTokenRepository,
             SessionRepository,
         )
-        from api.repositories.profile_repository import (
+        from api.identity.infrastructure.profile_repository import (
             CoordinatorAssignmentRepository,
             ProfileRepository,
         )
-        from api.repositories.school_repository import (
+        from api.school.infrastructure.school_repository import (
             DepartmentRepository,
             LearningAreaRepository,
             SchoolRepository,
         )
-        from api.services.auth_service import AuthService, MongoAuthGateway
-        from api.services.mail_service import NullMailer
+        from api.identity.application.auth_service import AuthService, MongoAuthGateway
+        from api.shared.infrastructure.mail import NullMailer
 
         profiles = ProfileRepository(db)
         return AuthService(
@@ -196,13 +197,13 @@ class TestAdministratorRegistration:
 
     def test_an_administrator_without_a_type_is_refused(self, service):
         """Defaulting would silently grant or withhold the school-wide view."""
-        from api.core.exceptions import ValidationError
+        from api.shared.domain.errors import ValidationError
 
         with pytest.raises(ValidationError):
             self.enrol(service, role=UserRole.administrator)
 
     def test_a_master_teacher_without_a_department_is_refused(self, service):
-        from api.core.exceptions import ValidationError
+        from api.shared.domain.errors import ValidationError
 
         with pytest.raises(ValidationError):
             self.enrol(
@@ -214,7 +215,7 @@ class TestAdministratorRegistration:
     def test_a_department_that_does_not_exist_is_refused(self, service):
         """Otherwise their reports filter on an id that matches nothing and
         come back permanently, inexplicably empty."""
-        from api.core.exceptions import ValidationError
+        from api.shared.domain.errors import ValidationError
 
         with pytest.raises(ValidationError):
             self.enrol(
@@ -225,7 +226,7 @@ class TestAdministratorRegistration:
             )
 
     def test_a_teacher_cannot_claim_an_administrator_type(self, service):
-        from api.core.exceptions import ValidationError
+        from api.shared.domain.errors import ValidationError
 
         with pytest.raises(ValidationError):
             self.enrol(
@@ -235,7 +236,7 @@ class TestAdministratorRegistration:
             )
 
     def test_a_school_wide_type_cannot_take_a_department(self, service, department):
-        from api.core.exceptions import ValidationError
+        from api.shared.domain.errors import ValidationError
 
         with pytest.raises(ValidationError):
             self.enrol(
@@ -247,7 +248,7 @@ class TestAdministratorRegistration:
 
     def test_the_type_survives_to_the_response(self, service):
         """The client routes on it, so it has to cross the wire."""
-        from dto.schemas import ProfileOut
+        from api.identity.interface.schemas import ProfileOut
 
         profile = self.enrol(
             service,

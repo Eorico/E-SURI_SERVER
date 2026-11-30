@@ -16,8 +16,20 @@ import uuid
 
 import pytest
 
-from api.core import cache as cache_module
-from api.core.cache import (
+from api.identity.domain.account import AdministratorProfile, Profile
+from api.identity.domain.roles import AdminType, UserRole
+from api.identity.infrastructure.profile_repository import ProfileRepository
+from api.reporting.domain.model import ReportTemplate, TemplateStatus
+from api.reporting.infrastructure.template_repository import ReportTemplateRepository
+from api.school.domain.model import LearningArea, Section
+from api.school.infrastructure.class_repository import ClassRepository
+from api.school.infrastructure.school_repository import (
+    LearningAreaRepository,
+    SchoolRepository,
+    SectionRepository,
+)
+from api.shared.infrastructure import cache as cache_module
+from api.shared.infrastructure.cache import (
     DEFAULT_TTL_SECONDS,
     MISSING,
     PRINCIPAL_TTL_SECONDS,
@@ -25,16 +37,6 @@ from api.core.cache import (
     cache,
     cache_key,
 )
-from api.models import documents as D
-from api.models.enums import AdminType, TemplateStatus, UserRole
-from api.repositories.class_repository import ClassRepository
-from api.repositories.profile_repository import ProfileRepository
-from api.repositories.school_repository import (
-    LearningAreaRepository,
-    SchoolRepository,
-    SectionRepository,
-)
-from api.repositories.template_repository import ReportTemplateRepository
 
 
 def count_reads(db, collection: str) -> list:
@@ -206,7 +208,7 @@ class TestInvalidationOnWrite:
         assert len(areas.ordered(school.id)) == 1
 
         areas.add(
-            D.LearningArea(
+            LearningArea(
                 school_id=school.id, code="NEW", name="New Subject", sheet_name="New"
             )
         )
@@ -231,7 +233,7 @@ class TestInvalidationOnWrite:
 
         sections.add_all(
             [
-                D.Section(
+                Section(
                     school_id=school.id, name="11-9", school_year="2025-2026", position=9
                 )
             ]
@@ -249,7 +251,7 @@ class TestInvalidationOnWrite:
         assert templates.active_for("2025-2026", 11) == []
 
         templates.add(
-            D.ReportTemplate(
+            ReportTemplate(
                 name="EQWART",
                 original_filename="e.xlsm",
                 storage_path="p",
@@ -285,7 +287,7 @@ class TestInvalidationAcrossCollections:
 
     def test_editing_an_answer_key_invalidates_its_assessment(self, db, assessment):
         """The array lives inside the parent, so a cached parent is now stale."""
-        from api.repositories.assessment_repository import (
+        from api.assessment.infrastructure.assessment_repository import (
             AnswerKeyRepository,
             AssessmentRepository,
         )
@@ -318,14 +320,14 @@ class TestCacheSecurity:
         """The entry carries `role`, which every route guard reads."""
         profiles = ProfileRepository(db)
         admin = profiles.add(
-            D.Profile(
+            Profile(
                 role=UserRole.administrator,
                 last_name="Reyes",
                 first_name="Ana",
                 username="areyes",
                 email="areyes@example.ph",
                 school_id=school.id,
-                administrator_profile=D.AdministratorProfile(
+                administrator_profile=AdministratorProfile(
                     admin_type=AdminType.assessment_coordinator
                 ),
             )
@@ -342,14 +344,14 @@ class TestCacheSecurity:
         """It decides which department's reports a master teacher may read."""
         profiles = ProfileRepository(db)
         master = profiles.add(
-            D.Profile(
+            Profile(
                 role=UserRole.administrator,
                 last_name="Cruz",
                 first_name="Ben",
                 username="bcruz",
                 email="bcruz@example.ph",
                 school_id=school.id,
-                administrator_profile=D.AdministratorProfile(
+                administrator_profile=AdministratorProfile(
                     admin_type=AdminType.master_teacher, department_id=department.id
                 ),
             )
@@ -359,7 +361,7 @@ class TestCacheSecurity:
         moved = uuid.uuid4()
         profiles.update(
             master,
-            administrator_profile=D.AdministratorProfile(
+            administrator_profile=AdministratorProfile(
                 admin_type=AdminType.master_teacher, department_id=moved
             ),
         )
@@ -369,7 +371,7 @@ class TestCacheSecurity:
         """The obvious catastrophe, asserted rather than assumed."""
         profiles = ProfileRepository(db)
         other = profiles.add(
-            D.Profile(
+            Profile(
                 last_name="Other",
                 first_name="Person",
                 username="other",
@@ -397,7 +399,8 @@ class TestCacheSecurity:
         """
         import inspect
 
-        from api.core import security, tokens
+        from api.identity.interface import security
+        from api.identity.infrastructure import tokens
 
         assert "cache" not in inspect.getsource(tokens)
         verified = inspect.getsource(security.get_current_user)
@@ -405,7 +408,7 @@ class TestCacheSecurity:
 
     def test_the_stats_leak_nothing(self):
         """They are exposed on an unauthenticated readiness probe."""
-        from api.core.cache import stats
+        from api.shared.infrastructure.cache import stats
 
         allowed = {"hits", "misses", "evictions", "invalidations", "hit_rate", "entries"}
         assert set(stats()) == allowed
@@ -424,10 +427,8 @@ def test_nothing_a_teacher_is_editing_is_cached():
     """
     import inspect
 
-    from api.repositories import (
-        analysis_repository,
-        submission_repository,
-    )
+    from api.reporting.infrastructure import analysis_repository
+    from api.scanning.infrastructure import submission_repository
 
     for module in (submission_repository, analysis_repository):
         source = inspect.getsource(module)

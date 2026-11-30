@@ -1,4 +1,4 @@
-"""Apply the index definitions in `api/core/indexes.py` to the cluster.
+"""Apply the index definitions in `api/shared/infrastructure/indexes.py` to the cluster.
 
     python scripts/sync_indexes.py
 
@@ -27,9 +27,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from pymongo.errors import OperationFailure, PyMongoError
 
-from api.core.config import settings
-from api.core.indexes import SCHEMA, ensure_indexes
-from api.core.mongo import get_database, ping
+from api.shared.infrastructure.config import settings
+from api.shared.infrastructure.indexes import SCHEMA, ensure_indexes
+from api.shared.infrastructure.mongo import get_database, ping
 
 
 def report_obsolete(db) -> None:

@@ -11,14 +11,14 @@ import uuid
 
 import pytest
 
-from api.models import documents as D
-from api.models.enums import UserRole
+from api.identity.domain.account import CoordinatorAssignment, Profile
+from api.identity.domain.roles import UserRole
 
 
-def profile(**overrides) -> D.Profile:
+def profile(**overrides) -> Profile:
     fields = {"last_name": "Dela Cruz", "first_name": "Maria"}
     fields.update(overrides)
-    return D.Profile(**fields)
+    return Profile(**fields)
 
 
 # --------------------------------------------------------------------------- #
@@ -38,9 +38,9 @@ def test_only_the_two_real_parts_are_required():
     assert profile().suffix is None
 
     with pytest.raises(Exception):
-        D.Profile(first_name="Maria")
+        Profile(first_name="Maria")
     with pytest.raises(Exception):
-        D.Profile(last_name="Dela Cruz")
+        Profile(last_name="Dela Cruz")
 
 
 @pytest.mark.parametrize(
@@ -78,7 +78,7 @@ def test_display_names_are_assembled_from_the_parts(
 
 def test_a_compound_surname_survives_the_round_trip(db):
     """Two-word surnames are ordinary here, and must not be split or trimmed."""
-    from api.repositories.profile_repository import ProfileRepository
+    from api.identity.infrastructure.profile_repository import ProfileRepository
 
     profiles = ProfileRepository(db)
     saved = profiles.add(
@@ -111,9 +111,9 @@ def test_a_learning_area_is_not_a_field_on_every_profile():
 
 def test_the_assignment_is_pinned_to_the_coordinator_role():
     """The rule the composite foreign key to `(id, role)` used to enforce."""
-    area = D.CoordinatorAssignment(learning_area_id=uuid.uuid4())
+    area = CoordinatorAssignment(learning_area_id=uuid.uuid4())
 
-    allowed = D.Profile(
+    allowed = Profile(
         last_name="Santos",
         first_name="Jose",
         role=UserRole.subject_coordinator,
@@ -123,7 +123,7 @@ def test_the_assignment_is_pinned_to_the_coordinator_role():
 
     for role in (UserRole.subject_teacher, UserRole.administrator):
         with pytest.raises(Exception):
-            D.Profile(
+            Profile(
                 last_name="Santos",
                 first_name="Jose",
                 role=role,
@@ -134,11 +134,11 @@ def test_the_assignment_is_pinned_to_the_coordinator_role():
 def test_the_area_is_still_readable_straight_off_the_profile():
     """Callers that only want the id should not have to know where it sits."""
     area_id = uuid.uuid4()
-    record = D.Profile(
+    record = Profile(
         last_name="Santos",
         first_name="Jose",
         role=UserRole.subject_coordinator,
-        coordinator_assignment=D.CoordinatorAssignment(learning_area_id=area_id),
+        coordinator_assignment=CoordinatorAssignment(learning_area_id=area_id),
     )
     assert record.learning_area_id == area_id
 
@@ -159,6 +159,6 @@ def test_the_profile_is_the_account():
 
 def test_a_password_hash_never_reaches_a_response():
     """The DTO decides what is public, and it has never listed the hash."""
-    from dto.schemas import ProfileOut
+    from api.identity.interface.schemas import ProfileOut
 
     assert "password_hash" not in ProfileOut.model_fields

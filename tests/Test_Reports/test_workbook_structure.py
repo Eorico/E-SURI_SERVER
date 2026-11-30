@@ -35,7 +35,7 @@ def test_the_template_is_a_single_layout_sheet():
 
 
 def test_the_exporter_recognises_it_as_a_layout():
-    from utils.omr.eqwart_export import EqwartExporter
+    from api.reporting.infrastructure.eqwart_exporter import EqwartExporter
 
     assert "Blank Sheet" in EqwartExporter.LAYOUT_SHEET_NAMES
 
@@ -116,8 +116,12 @@ def export_for(*subjects: tuple[str, str, list[int]]):
 
     from openpyxl import load_workbook as load
 
-    from utils.omr.eqwart_export import EqwartExporter, EqwartSheetData, SectionColumn
-    from utils.omr.template_analyzer import HeuristicAnalyzer
+    from api.reporting.infrastructure.eqwart_exporter import (
+        EqwartExporter,
+        EqwartSheetData,
+        SectionColumn,
+    )
+    from api.reporting.infrastructure.template_analyzer import HeuristicAnalyzer
 
     mapping = HeuristicAnalyzer().analyze(load(TEMPLATE, data_only=False))
     sheets = [
@@ -184,7 +188,7 @@ def test_a_cloned_sheet_reuses_the_layout_geometry():
     only sheet the template shipped with."""
     from openpyxl import load_workbook as load
 
-    from utils.omr.template_analyzer import HeuristicAnalyzer
+    from api.reporting.infrastructure.template_analyzer import HeuristicAnalyzer
 
     mapping = HeuristicAnalyzer().analyze(load(TEMPLATE, data_only=False))
     assert list(mapping.sheets) == ["Blank Sheet"]

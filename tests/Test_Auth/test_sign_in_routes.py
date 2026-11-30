@@ -18,12 +18,12 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 
-from api.core.exceptions import AuthenticationError
-from api.core.rate_limit import limiter
-from api.deps import get_auth_service
+from api.identity.application.auth_service import AuthService, AuthSession, AuthUser
+from api.identity.domain.roles import UserRole
+from api.identity.interface.dependencies import get_auth_service
 from api.main import app
-from api.models.enums import UserRole
-from api.services.auth_service import AuthService, AuthSession, AuthUser
+from api.shared.domain.errors import AuthenticationError
+from api.shared.infrastructure.rate_limit import limiter
 
 PASSWORD = "correct-horse-battery"
 USER_ID = uuid.UUID("11111111-1111-1111-1111-111111111111")

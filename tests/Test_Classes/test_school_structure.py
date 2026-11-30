@@ -12,8 +12,9 @@ import uuid
 
 import pytest
 
-from api.models import documents as D
-from api.models.enums import AdminType, TermStatus, UserRole
+from api.identity.domain.account import AdministratorProfile
+from api.identity.domain.roles import AdminType, UserRole
+from api.school.domain.model import LearningArea, TermStatus
 from db import seed_data
 
 
@@ -22,12 +23,12 @@ from db import seed_data
 # --------------------------------------------------------------------------- #
 def test_a_subject_belongs_to_a_department():
     """A master teacher's reports are filtered by it."""
-    assert "department_id" in D.LearningArea.model_fields
+    assert "department_id" in LearningArea.model_fields
 
 
 def test_a_subject_may_wait_to_be_placed():
     """A school can add a subject before deciding where it sits."""
-    area = D.LearningArea(
+    area = LearningArea(
         school_id=uuid.uuid4(), code="NEW", name="New Subject", sheet_name="New"
     )
     assert area.department_id is None
@@ -52,8 +53,8 @@ def test_only_a_master_teacher_carries_a_department():
     there is nothing to scope them to.
     """
     with pytest.raises(Exception):
-        D.AdministratorProfile(admin_type=AdminType.master_teacher)
+        AdministratorProfile(admin_type=AdminType.master_teacher)
 
     for kind in (AdminType.assessment_coordinator, AdminType.school_head):
         with pytest.raises(Exception):
-            D.AdministratorProfile(admin_type=kind, department_id=uuid.uuid4())
+            AdministratorProfile(admin_type=kind, department_id=uuid.uuid4())

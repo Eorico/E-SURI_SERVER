@@ -15,8 +15,8 @@ import statistics as _stats
 
 import pytest
 
-from api.models.enums import MasteryLevel
-from utils.omr.statistics import (
+from api.reporting.domain.model import MasteryLevel
+from api.reporting.domain.statistics import (
     discrimination_index,
     mean_percentage_score,
     percent,

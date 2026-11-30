@@ -13,43 +13,40 @@ from datetime import datetime, timezone
 
 import pytest
 
-from api.models import documents as D
-from api.models.enums import (
-    AssessmentStatus,
-    AssessmentType,
-    CertificateStatus,
-    CertificateType,
-    EnrollmentStatus,
-    SubmissionStatus,
-    UserRole,
+from api.assessment.domain.model import AnswerKey, Assessment, AssessmentStatus, AssessmentType
+from api.assessment.infrastructure.assessment_repository import (
+    AnswerKeyRepository,
+    AssessmentRepository,
 )
-from api.repositories.analysis_repository import (
-    CertificateRepository,
+from api.certificates.domain.model import Certificate, CertificateStatus, CertificateType
+from api.certificates.infrastructure.certificate_repository import CertificateRepository
+from api.identity.domain.account import AdministratorProfile, Profile
+from api.identity.domain.roles import UserRole
+from api.identity.infrastructure.profile_repository import (
+    CoordinatorAssignmentRepository,
+    ProfileRepository,
+)
+from api.reporting.domain.model import EqwartReport, ItemAnalysis, LeastMastered
+from api.reporting.infrastructure.analysis_repository import (
     EqwartReportRepository,
     ItemAnalysisRepository,
     LeastMasteredRepository,
 )
-from api.repositories.assessment_repository import (
-    AnswerKeyRepository,
-    AssessmentRepository,
+from api.scanning.domain.model import Response, Submission, SubmissionStatus
+from api.scanning.infrastructure.submission_repository import (
+    ResponseRepository,
+    SubmissionRepository,
 )
-from api.repositories.audit_repository import AuditRepository
-from api.repositories.base import Coercing, MongoRepository
-from api.repositories.class_repository import ClassRepository
-from api.repositories.profile_repository import (
-    CoordinatorAssignmentRepository,
-    ProfileRepository,
-)
-from api.repositories.school_repository import (
+from api.school.domain.model import Class, EnrollmentStatus, LearningArea, Section
+from api.school.infrastructure.class_repository import ClassRepository
+from api.school.infrastructure.school_repository import (
     LearningAreaRepository,
     SchoolRepository,
     SectionRepository,
 )
-from api.repositories.student_repository import StudentRepository
-from api.repositories.submission_repository import (
-    ResponseRepository,
-    SubmissionRepository,
-)
+from api.school.infrastructure.student_repository import StudentRepository
+from api.shared.infrastructure.audit_repository import AuditRepository
+from api.shared.infrastructure.repository import Coercing, MongoRepository
 
 
 # --------------------------------------------------------------------------- #
@@ -107,17 +104,17 @@ class TestProfiles:
         request; embedded it is one primary-key read - and this asserts the
         count rather than trusting it.
         """
-        from api.models.enums import AdminType
+        from api.identity.domain.roles import AdminType
 
         profile = ProfileRepository(db).add(
-            D.Profile(
+            Profile(
                 role=UserRole.administrator,
                 last_name="Reyes",
                 first_name="Ana",
                 username="areyes",
                 email="areyes@example.ph",
                 school_id=school.id,
-                administrator_profile=D.AdministratorProfile(
+                administrator_profile=AdministratorProfile(
                     admin_type=AdminType.assessment_coordinator
                 ),
             )
@@ -165,9 +162,9 @@ class TestCoordinatorAssignment:
     """One area per coordinator, and never on anybody else."""
 
     @pytest.fixture
-    def coordinator(self, db, school) -> D.Profile:
+    def coordinator(self, db, school) -> Profile:
         return ProfileRepository(db).add(
-            D.Profile(
+            Profile(
                 role=UserRole.subject_coordinator,
                 last_name="Santos",
                 first_name="Jose",
@@ -189,7 +186,7 @@ class TestCoordinatorAssignment:
         self, db, coordinator, learning_area, school
     ):
         second = LearningAreaRepository(db).add(
-            D.LearningArea(
+            LearningArea(
                 school_id=school.id, code="GENMATH", name="General Math", sheet_name="Gen Math"
             )
         )
@@ -246,7 +243,7 @@ class TestClassHydration:
         classes = ClassRepository(db)
         for index in range(40):
             area = areas.add(
-                D.LearningArea(
+                LearningArea(
                     school_id=school.id,
                     code=f"SUBJ{index}",
                     name=f"Subject {index}",
@@ -254,7 +251,7 @@ class TestClassHydration:
                 )
             )
             classes.add(
-                D.Class(
+                Class(
                     section_id=section.id,
                     learning_area_id=area.id,
                     teacher_id=teacher.id,
@@ -298,7 +295,7 @@ class TestClassHydration:
     def test_a_withdrawn_learner_leaves_the_roster(
         self, db, klass, students, enrolled
     ):
-        from api.repositories.student_repository import EnrollmentRepository
+        from api.school.infrastructure.student_repository import EnrollmentRepository
 
         EnrollmentRepository(db).update(enrolled[0], status=EnrollmentStatus.dropped)
         roster = ClassRepository(db).roster(klass.id)
@@ -339,7 +336,7 @@ class TestAnswerKeys:
     def test_adding_an_item(self, db, klass):
         assessments = AssessmentRepository(db)
         bare = assessments.add(
-            D.Assessment(
+            Assessment(
                 title="Quiz",
                 type=AssessmentType.st1,
                 class_id=klass.id,
@@ -348,7 +345,7 @@ class TestAnswerKeys:
             )
         )
         keys = AnswerKeyRepository(db)
-        keys.add(D.AnswerKey(assessment_id=bare.id, item_no=1, correct_option="C"))
+        keys.add(AnswerKey(assessment_id=bare.id, item_no=1, correct_option="C"))
         assert keys.as_map(bare.id) == {1: "C"}
 
     def test_clearing_then_replacing_the_key(self, db, assessment):
@@ -358,7 +355,7 @@ class TestAnswerKeys:
 
         keys.add_all(
             [
-                D.AnswerKey(assessment_id=assessment.id, item_no=item, correct_option="A")
+                AnswerKey(assessment_id=assessment.id, item_no=item, correct_option="A")
                 for item in range(1, 31)
             ]
         )
@@ -373,7 +370,7 @@ class TestAnswerKeys:
         keys = AnswerKeyRepository(db)
         with pytest.raises(Exception):
             keys.add(
-                D.AnswerKey(assessment_id=assessment.id, item_no=7, correct_option="A")
+                AnswerKey(assessment_id=assessment.id, item_no=7, correct_option="A")
             )
 
 
@@ -381,9 +378,9 @@ class TestResponses:
     """Was `responses`, 60 rows per learner. Now an array inside the submission."""
 
     @pytest.fixture
-    def submission(self, db, assessment, students) -> D.Submission:
+    def submission(self, db, assessment, students) -> Submission:
         return SubmissionRepository(db).add(
-            D.Submission(
+            Submission(
                 assessment_id=assessment.id,
                 student_id=students[0].id,
                 status=SubmissionStatus.approved,
@@ -436,7 +433,7 @@ class TestResponses:
         responses = ResponseRepository(db)
         responses.add_all(
             [
-                D.Response(submission_id=submission.id, item_no=item)
+                Response(submission_id=submission.id, item_no=item)
                 for item in (5, 1, 3)
             ]
         )
@@ -450,18 +447,18 @@ class TestResponses:
         """Was `uq_responses_submission_item`. A second answer for one item
         would be counted twice in the score."""
         responses = ResponseRepository(db)
-        responses.add(D.Response(submission_id=submission.id, item_no=1))
+        responses.add(Response(submission_id=submission.id, item_no=1))
         with pytest.raises(Exception):
-            responses.add(D.Response(submission_id=submission.id, item_no=1))
+            responses.add(Response(submission_id=submission.id, item_no=1))
 
 
 class TestLeastMastered:
     """Was `least_mastered`. Now the five entries inside their report."""
 
     @pytest.fixture
-    def report(self, db, learning_area) -> D.EqwartReport:
+    def report(self, db, learning_area) -> EqwartReport:
         return EqwartReportRepository(db).add(
-            D.EqwartReport(
+            EqwartReport(
                 learning_area_id=learning_area.id,
                 assessment_type=AssessmentType.term,
                 school_year="2025-2026",
@@ -472,7 +469,7 @@ class TestLeastMastered:
         entries = LeastMasteredRepository(db)
         entries.add_all(
             [
-                D.LeastMastered(
+                LeastMastered(
                     report_id=report.id, position=position, item_no=position * 3
                 )
                 for position in (3, 1, 5, 2, 4)
@@ -483,7 +480,7 @@ class TestLeastMastered:
 
     def test_one_position_can_be_replaced(self, db, report):
         entries = LeastMasteredRepository(db)
-        entries.add(D.LeastMastered(report_id=report.id, position=1, item_no=9))
+        entries.add(LeastMastered(report_id=report.id, position=1, item_no=9))
         entries.update(
             entries.at_position(report.id, 1), competency_text="Describes motion"
         )
@@ -493,7 +490,7 @@ class TestLeastMastered:
         """Was `CHECK (position BETWEEN 1 AND 5)`."""
         with pytest.raises(Exception):
             LeastMasteredRepository(db).add(
-                D.LeastMastered(report_id=report.id, position=6)
+                LeastMastered(report_id=report.id, position=6)
             )
 
 
@@ -558,7 +555,7 @@ class TestSubmissions:
     ):
         submissions = SubmissionRepository(db)
         later = submissions.add(
-            D.Submission(
+            Submission(
                 assessment_id=assessment.id,
                 student_id=students[1].id,
                 status=SubmissionStatus.review,
@@ -566,7 +563,7 @@ class TestSubmissions:
             )
         )
         earlier = submissions.add(
-            D.Submission(
+            Submission(
                 assessment_id=assessment.id,
                 student_id=students[0].id,
                 status=SubmissionStatus.review,
@@ -581,14 +578,14 @@ class TestSubmissions:
     def test_only_approved_papers_feed_the_statistics(self, db, assessment, students):
         submissions = SubmissionRepository(db)
         submissions.add(
-            D.Submission(
+            Submission(
                 assessment_id=assessment.id,
                 student_id=students[0].id,
                 status=SubmissionStatus.approved,
             )
         )
         submissions.add(
-            D.Submission(
+            Submission(
                 assessment_id=assessment.id,
                 student_id=students[1].id,
                 status=SubmissionStatus.review,
@@ -601,7 +598,7 @@ class TestSubmissions:
         submissions = SubmissionRepository(db)
         for student in students:
             submissions.add(
-                D.Submission(assessment_id=assessment.id, student_id=student.id)
+                Submission(assessment_id=assessment.id, student_id=student.id)
             )
 
         loaded = submissions.for_assessment(assessment.id)
@@ -614,7 +611,7 @@ class TestSubmissions:
         """Decides which certificate someone earned, so it must not over-report."""
         submissions = SubmissionRepository(db)
         submissions.add(
-            D.Submission(
+            Submission(
                 assessment_id=assessment.id,
                 student_id=students[0].id,
                 status=SubmissionStatus.approved,
@@ -629,7 +626,7 @@ class TestSubmissions:
 
     def test_an_unapproved_paper_earns_nothing(self, db, assessment, klass, students):
         SubmissionRepository(db).add(
-            D.Submission(
+            Submission(
                 assessment_id=assessment.id,
                 student_id=students[0].id,
                 status=SubmissionStatus.review,
@@ -650,7 +647,7 @@ class TestItemAnalysis:
     def test_recomputing_replaces_rather_than_accumulates(self, db, assessment):
         analysis = ItemAnalysisRepository(db)
         rows = [
-            D.ItemAnalysis(
+            ItemAnalysis(
                 assessment_id=assessment.id, item_no=item, percent_correct=50.0
             )
             for item in range(1, 11)
@@ -666,7 +663,7 @@ class TestItemAnalysis:
         analysis.replace_for_assessment(
             assessment.id,
             [
-                D.ItemAnalysis(
+                ItemAnalysis(
                     assessment_id=assessment.id, item_no=item, percent_correct=percent
                 )
                 for item, percent in [(3, 10.0), (1, 10.0), (2, 90.0)]
@@ -680,7 +677,7 @@ class TestEqwartReports:
     def test_finding_one_by_area_type_and_year(self, db, learning_area):
         reports = EqwartReportRepository(db)
         report = reports.add(
-            D.EqwartReport(
+            EqwartReport(
                 learning_area_id=learning_area.id,
                 assessment_type=AssessmentType.post,
                 school_year="2025-2026",
@@ -699,7 +696,7 @@ class TestCertificates:
     ):
         certificates = CertificateRepository(db)
         certificates.add(
-            D.Certificate(
+            Certificate(
                 student_id=students[0].id,
                 class_id=klass.id,
                 type=CertificateType.completion,
@@ -707,7 +704,7 @@ class TestCertificates:
             )
         )
         certificates.add(
-            D.Certificate(
+            Certificate(
                 student_id=students[1].id,
                 class_id=klass.id,
                 type=CertificateType.participation,
@@ -737,7 +734,7 @@ class TestOrdering:
         sections = SectionRepository(db)
         for name, position in [("11-3", 3), ("11-1", 1), ("11-2", 2)]:
             sections.add(
-                D.Section(
+                Section(
                     school_id=school.id,
                     name=name,
                     school_year="2025-2026",
@@ -751,7 +748,7 @@ class TestOrdering:
         areas = LearningAreaRepository(db)
         for code, name in [("Z", "Zoology"), ("A", "Algebra")]:
             areas.add(
-                D.LearningArea(
+                LearningArea(
                     school_id=school.id, code=code, name=name, sheet_name=name
                 )
             )

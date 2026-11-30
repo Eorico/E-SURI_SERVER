@@ -14,14 +14,14 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.middleware.cors import CORSMiddleware
 
-from api.core.config import settings
-from api.core.rate_limit import RateLimitTier, limiter
-from api.models import documents as D
-from api.models.enums import AdminType, UserRole
-from api.http.middleware import INCOMPRESSIBLE
-from api.http.middleware.rate_limit import tier_for
+from api.identity.domain.account import AdministratorProfile, Profile
+from api.identity.domain.roles import AdminType, UserRole
+from api.identity.infrastructure.profile_repository import ProfileRepository
 from api.main import app, create_app
-from api.repositories.profile_repository import ProfileRepository
+from api.shared.infrastructure.config import settings
+from api.shared.infrastructure.rate_limit import RateLimitTier, limiter
+from api.shared.interface.middleware import INCOMPRESSIBLE
+from api.shared.interface.middleware.rate_limit import tier_for
 
 ORIGIN = "http://localhost:8080"
 
@@ -175,13 +175,13 @@ def test_loading_a_principal_issues_one_read():
 
     db = mongomock.MongoClient()["esuri_test"]
     profile = ProfileRepository(db).add(
-        D.Profile(
+        Profile(
             role=UserRole.administrator,
             last_name="Reyes",
             first_name="Ana",
             username="areyes",
             email="areyes@example.ph",
-            administrator_profile=D.AdministratorProfile(
+            administrator_profile=AdministratorProfile(
                 admin_type=AdminType.master_teacher, department_id=uuid.uuid4()
             ),
         )
@@ -205,7 +205,7 @@ def test_loading_a_principal_issues_one_read():
 
 def test_the_role_details_are_not_separate_collections_any_more():
     """Two of the twenty-three tables became fields, which is why it is one read."""
-    from api.models.documents import COLLECTIONS
+    from api.shared.infrastructure.collections import COLLECTIONS
 
     names = set(COLLECTIONS.values())
     assert "administrator_profiles" not in names

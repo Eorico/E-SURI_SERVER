@@ -1,6 +1,6 @@
 """Who may do what.
 
-The grant table in `api/core/permissions.py` is the only statement of these
+The grant table in `api/identity/domain/permissions.py` is the only statement of these
 rules, so this is where it is checked against the account spec rather than
 against itself. The matrix at the bottom is the part worth reading: it is the
 spec in a form that fails when the code drifts from it.
@@ -17,28 +17,28 @@ import uuid
 
 import pytest
 
-from api.core.permissions import Permission, describe, permissions_for
-from api.core.security import CurrentUser, Principal
-from api.models import documents as D
-from api.models.enums import AdminType, UserRole
+from api.identity.domain.account import AdministratorProfile, CoordinatorAssignment, Profile
+from api.identity.domain.permissions import Permission, describe, permissions_for
+from api.identity.domain.roles import AdminType, UserRole
+from api.identity.interface.security import CurrentUser, Principal
 
 
 def principal_for(role: UserRole, admin_type: AdminType | None = None) -> Principal:
     details = (
-        D.AdministratorProfile(
+        AdministratorProfile(
             admin_type=admin_type,
             department_id=uuid.uuid4() if admin_type is AdminType.master_teacher else None,
         )
         if admin_type
         else None
     )
-    profile = D.Profile(
+    profile = Profile(
         last_name="Dela Cruz",
         first_name="Maria",
         role=role,
         administrator_profile=details,
         coordinator_assignment=(
-            D.CoordinatorAssignment(learning_area_id=uuid.uuid4())
+            CoordinatorAssignment(learning_area_id=uuid.uuid4())
             if role is UserRole.subject_coordinator
             else None
         ),

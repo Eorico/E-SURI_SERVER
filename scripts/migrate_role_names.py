@@ -17,8 +17,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from api.core.mongo import get_database, ping  # noqa: E402
-from api.repositories.profile_repository import ProfileRepository  # noqa: E402
+from api.shared.infrastructure.mongo import get_database, ping
+from api.identity.infrastructure.profile_repository import ProfileRepository
 
 
 def main() -> int:

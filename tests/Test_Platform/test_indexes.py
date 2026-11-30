@@ -18,9 +18,9 @@ from pathlib import Path
 import pytest
 from openpyxl import load_workbook
 
-from api.core.config import settings
-from api.core.indexes import SCHEMA, ensure_indexes, index_report
-from api.models.documents import COLLECTIONS
+from api.shared.infrastructure.collections import COLLECTIONS
+from api.shared.infrastructure.config import settings
+from api.shared.infrastructure.indexes import SCHEMA, ensure_indexes, index_report
 from db import seed_data
 
 #: tests/Test_Platform/<file> -> backend/. Three parents, not two:
@@ -217,7 +217,7 @@ def test_seeding_is_rerunnable(db):
 # --------------------------------------------------------------------------- #
 def test_a_signed_url_points_at_this_api_and_carries_a_token():
     """GridFS has no URL of its own, so the API serves the file itself."""
-    from api.services.storage_service import GridFsObjectStore
+    from api.shared.infrastructure.storage import GridFsObjectStore
 
     url = GridFsObjectStore().signed_url(settings.ANSWER_SHEET_BUCKET, "a/b.jpg", 600)
     assert url.startswith(settings.PUBLIC_API_URL.rstrip("/"))
@@ -225,7 +225,7 @@ def test_a_signed_url_points_at_this_api_and_carries_a_token():
 
 
 def test_a_file_token_names_one_file_and_nothing_else():
-    from api.core.tokens import issue_file_token, read_file_token
+    from api.identity.infrastructure.tokens import issue_file_token, read_file_token
 
     token = issue_file_token(bucket="answer-sheets", path="a/b.jpg", expires_in=600)
     assert read_file_token(token) == ("answer-sheets", "a/b.jpg")
@@ -233,8 +233,8 @@ def test_a_file_token_names_one_file_and_nothing_else():
 
 def test_a_file_token_is_not_a_session():
     """A leaked image link must not be usable as a bearer credential."""
-    from api.core.exceptions import AuthenticationError
-    from api.core.tokens import decode_access_token, issue_file_token
+    from api.shared.domain.errors import AuthenticationError
+    from api.identity.infrastructure.tokens import decode_access_token, issue_file_token
 
     token = issue_file_token(bucket="answer-sheets", path="a/b.jpg", expires_in=600)
     with pytest.raises(AuthenticationError):
@@ -242,8 +242,8 @@ def test_a_file_token_is_not_a_session():
 
 
 def test_an_expired_file_token_is_refused():
-    from api.core.exceptions import AuthenticationError
-    from api.core.tokens import issue_file_token, read_file_token
+    from api.shared.domain.errors import AuthenticationError
+    from api.identity.infrastructure.tokens import issue_file_token, read_file_token
 
     with pytest.raises(AuthenticationError):
         read_file_token(issue_file_token(bucket="b", path="p", expires_in=-10))
@@ -251,8 +251,8 @@ def test_an_expired_file_token_is_refused():
 
 def test_a_missing_file_raises_rather_than_returning_empty():
     """An empty result would travel all the way to a blank image."""
-    from api.core.exceptions import NotFoundError
-    from api.services.storage_service import InMemoryObjectStore
+    from api.shared.domain.errors import NotFoundError
+    from api.shared.infrastructure.storage import InMemoryObjectStore
 
     with pytest.raises(NotFoundError):
         InMemoryObjectStore().open("answer-sheets", "nothing/here.jpg")
@@ -269,7 +269,7 @@ def test_a_sheet_is_recompressed_before_it_is_stored():
     import cv2
     import numpy as np
 
-    from api.services.storage_service import recompress_sheet
+    from api.shared.infrastructure.storage import recompress_sheet
 
     sheet = np.full((3508, 2480, 3), 250, dtype=np.uint8)
     for row in range(60):
@@ -290,7 +290,7 @@ def test_a_sheet_is_recompressed_before_it_is_stored():
 
 def test_recompression_never_grows_a_file():
     """A small or already-compressed upload can encode larger than it arrived."""
-    from api.services.storage_service import recompress_sheet
+    from api.shared.infrastructure.storage import recompress_sheet
 
     tiny = b"\xff\xd8\xff" + b"\x00" * 40
     stored, _ = recompress_sheet(tiny)
@@ -299,7 +299,7 @@ def test_recompression_never_grows_a_file():
 
 def test_an_unreadable_upload_is_still_stored():
     """Losing the sheet would lose the evidence behind a score."""
-    from api.services.storage_service import recompress_sheet
+    from api.shared.infrastructure.storage import recompress_sheet
 
     rubbish = b"\xff\xd8\xff" + b"not really a jpeg" * 20
     stored, _ = recompress_sheet(rubbish)
@@ -331,7 +331,7 @@ def test_no_module_reaches_for_a_retired_dependency():
 
 
 def test_no_sql_is_left_in_the_tree():
-    """The schema is `api/models/documents.py` and the indexes beside it.
+    """The schema is `api/shared/domain/model.py` and the indexes beside it.
 
     A stray `.sql` file would be a second description of the schema that
     nothing applies and nothing checks, and the next person to read it would
@@ -356,7 +356,8 @@ def test_the_accounts_collection_is_called_users():
 
     Asserted so that neither half gets "tidied" into the other later.
     """
-    from api.models.documents import COLLECTIONS, Profile
+    from api.shared.infrastructure.collections import COLLECTIONS
+    from api.identity.domain.account import Profile
 
     assert COLLECTIONS[Profile] == "users"
     assert "profiles" not in COLLECTIONS.values()
@@ -365,7 +366,7 @@ def test_the_accounts_collection_is_called_users():
 def test_nothing_still_points_at_a_profile_id():
     """A `users` collection reached by `profile_id` is the inconsistency the
     rename exists to remove, so the referencing fields moved with it."""
-    from api.models.documents import EmailToken, Session
+    from api.identity.domain.session import EmailToken, Session
 
     for model in (Session, EmailToken):
         assert "user_id" in model.model_fields, model.__name__

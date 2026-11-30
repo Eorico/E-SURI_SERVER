@@ -21,9 +21,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from pymongo.errors import PyMongoError
 
-from api.core.config import settings
-from api.core.mongo import get_database, ping
-from api.models.enums import TermStatus
+from api.shared.infrastructure.config import settings
+from api.shared.infrastructure.mongo import get_database, ping
+from api.school.domain.model import TermStatus
 from db import seed_data
 
 

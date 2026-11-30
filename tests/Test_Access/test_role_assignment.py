@@ -15,8 +15,8 @@ from __future__ import annotations
 
 import pytest
 
-import api.models.documents as D
-from api.models.enums import AdminType, UserRole
+from api.identity.domain.account import AdministratorProfile, Profile
+from api.identity.domain.roles import AdminType, UserRole
 
 KINDS = ("assessment_coordinator", "master_teacher", "school_head")
 
@@ -271,17 +271,17 @@ def test_a_teacher_cannot_promote_themselves(client, teacher_session):
 def test_an_administrator_without_a_kind_cannot_even_be_constructed():
     """The last line: a path nobody has written yet cannot save one either."""
     with pytest.raises(ValueError, match="assessment coordinator"):
-        D.Profile(role=UserRole.administrator, last_name="Teves", first_name="Danielle")
+        Profile(role=UserRole.administrator, last_name="Teves", first_name="Danielle")
 
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_each_kind_constructs(kind):
-    details = D.AdministratorProfile(
+    details = AdministratorProfile(
         admin_type=AdminType(kind),
         department_id=__import__("uuid").uuid4() if kind == "master_teacher" else None,
     )
 
-    profile = D.Profile(
+    profile = Profile(
         role=UserRole.administrator,
         last_name="Teves",
         first_name="Danielle",

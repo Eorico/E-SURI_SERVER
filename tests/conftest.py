@@ -26,9 +26,20 @@ from datetime import date
 import mongomock
 import pytest
 
-from api.core.config import settings
-from api.models import documents as D
-from api.models.enums import AssessmentType, UserRole
+from api.assessment.domain.model import AnswerKey, Assessment, AssessmentType
+from api.identity.domain.account import Profile
+from api.identity.domain.roles import UserRole
+from api.scanning.domain.model import Response
+from api.school.domain.model import (
+    Class,
+    Department,
+    Enrollment,
+    LearningArea,
+    School,
+    Section,
+    Student,
+)
+from api.shared.infrastructure.config import settings
 
 #: A signing key for the tests. Set here rather than in `.env` so the suite
 #: never depends on a developer's local configuration, and never picks up a
@@ -50,7 +61,7 @@ def empty_cache():
     served to the next, which looks exactly like a repository returning
     somebody else's data.
     """
-    from api.core.cache import cache
+    from api.shared.infrastructure.cache import cache
 
     cache.clear()
     yield
@@ -60,7 +71,7 @@ def empty_cache():
 @pytest.fixture
 def db():
     """A fresh in-process database per test."""
-    # `tz_aware=True` matches the real client - see `api/core/mongo.py`. Without
+    # `tz_aware=True` matches the real client - see `api/shared/infrastructure/mongo.py`. Without
     # it the suite would read naive datetimes where production reads aware ones,
     # and the expiry checks would pass here and fail there.
     client = mongomock.MongoClient(tz_aware=True)
@@ -68,11 +79,11 @@ def db():
 
 
 @pytest.fixture
-def school(db) -> D.School:
-    from api.repositories.school_repository import SchoolRepository
+def school(db) -> School:
+    from api.school.infrastructure.school_repository import SchoolRepository
 
     return SchoolRepository(db).add(
-        D.School(
+        School(
             name="Paliparan III Senior High School",
             division="Dasmarinas City",
             cluster="Cluster VIII",
@@ -82,23 +93,23 @@ def school(db) -> D.School:
 
 
 @pytest.fixture
-def department(db, school) -> D.Department:
-    from api.repositories.base import MongoRepository
+def department(db, school) -> Department:
+    from api.shared.infrastructure.repository import MongoRepository
 
-    class Departments(MongoRepository[D.Department]):
-        model = D.Department
+    class Departments(MongoRepository[Department]):
+        model = Department
 
     return Departments(db).add(
-        D.Department(school_id=school.id, code="SCIENCE", name="Science")
+        Department(school_id=school.id, code="SCIENCE", name="Science")
     )
 
 
 @pytest.fixture
-def learning_area(db, school, department) -> D.LearningArea:
-    from api.repositories.school_repository import LearningAreaRepository
+def learning_area(db, school, department) -> LearningArea:
+    from api.school.infrastructure.school_repository import LearningAreaRepository
 
     return LearningAreaRepository(db).add(
-        D.LearningArea(
+        LearningArea(
             school_id=school.id,
             code="GENSCI",
             name="General Science",
@@ -109,22 +120,22 @@ def learning_area(db, school, department) -> D.LearningArea:
 
 
 @pytest.fixture
-def section(db, school) -> D.Section:
-    from api.repositories.school_repository import SectionRepository
+def section(db, school) -> Section:
+    from api.school.infrastructure.school_repository import SectionRepository
 
     return SectionRepository(db).add(
-        D.Section(
+        Section(
             school_id=school.id, name="ACAD ASSH 11-1", school_year="2025-2026", position=1
         )
     )
 
 
 @pytest.fixture
-def teacher(db, school) -> D.Profile:
-    from api.repositories.profile_repository import ProfileRepository
+def teacher(db, school) -> Profile:
+    from api.identity.infrastructure.profile_repository import ProfileRepository
 
     return ProfileRepository(db).add(
-        D.Profile(
+        Profile(
             role=UserRole.subject_teacher,
             last_name="Dela Cruz",
             first_name="Maria",
@@ -137,11 +148,11 @@ def teacher(db, school) -> D.Profile:
 
 
 @pytest.fixture
-def klass(db, section, learning_area, teacher) -> D.Class:
-    from api.repositories.class_repository import ClassRepository
+def klass(db, section, learning_area, teacher) -> Class:
+    from api.school.infrastructure.class_repository import ClassRepository
 
     return ClassRepository(db).add(
-        D.Class(
+        Class(
             section_id=section.id,
             learning_area_id=learning_area.id,
             teacher_id=teacher.id,
@@ -152,12 +163,12 @@ def klass(db, section, learning_area, teacher) -> D.Class:
 
 
 @pytest.fixture
-def students(db, school) -> list[D.Student]:
-    from api.repositories.student_repository import StudentRepository
+def students(db, school) -> list[Student]:
+    from api.school.infrastructure.student_repository import StudentRepository
 
     return StudentRepository(db).add_all(
         [
-            D.Student(school_id=school.id, student_no=f"2025-{n:04d}", full_name=name)
+            Student(school_id=school.id, student_no=f"2025-{n:04d}", full_name=name)
             for n, name in enumerate(
                 ["Abad, Juan", "Bautista, Rosa", "Castro, Mark"], start=1
             )
@@ -166,24 +177,24 @@ def students(db, school) -> list[D.Student]:
 
 
 @pytest.fixture
-def enrolled(db, section, students) -> list[D.Enrollment]:
-    from api.repositories.student_repository import EnrollmentRepository
+def enrolled(db, section, students) -> list[Enrollment]:
+    from api.school.infrastructure.student_repository import EnrollmentRepository
 
     return EnrollmentRepository(db).add_all(
         [
-            D.Enrollment(student_id=student.id, section_id=section.id)
+            Enrollment(student_id=student.id, section_id=section.id)
             for student in students
         ]
     )
 
 
 @pytest.fixture
-def assessment(db, klass) -> D.Assessment:
+def assessment(db, klass) -> Assessment:
     """A 60-item term exam with a full answer key embedded."""
-    from api.repositories.assessment_repository import AssessmentRepository
+    from api.assessment.infrastructure.assessment_repository import AssessmentRepository
 
     return AssessmentRepository(db).add(
-        D.Assessment(
+        Assessment(
             title="Term Exam - General Science",
             type=AssessmentType.term,
             class_id=klass.id,
@@ -191,17 +202,17 @@ def assessment(db, klass) -> D.Assessment:
             test_code="GENSCI-TERM-01",
             date=date(2026, 3, 14),
             answer_keys=[
-                D.AnswerKey(item_no=item, correct_option="ABCDE"[item % 5])
+                AnswerKey(item_no=item, correct_option="ABCDE"[item % 5])
                 for item in range(1, 61)
             ],
         )
     )
 
 
-def make_responses(key: dict[int, str], correct_up_to: int) -> list[D.Response]:
+def make_responses(key: dict[int, str], correct_up_to: int) -> list[Response]:
     """Answers that are right for the first `correct_up_to` items."""
     return [
-        D.Response(
+        Response(
             item_no=item,
             marked_option=option if item <= correct_up_to else "E",
             is_correct=item <= correct_up_to,
@@ -226,7 +237,7 @@ def new_uuid() -> uuid.UUID:
 @pytest.fixture
 def mailbox():
     """Captures what would have been emailed, so a code can be read back."""
-    from api.services.mail_service import NullMailer
+    from api.shared.infrastructure.mail import NullMailer
 
     return NullMailer()
 
@@ -245,10 +256,10 @@ def client(monkeypatch, mailbox):
     """
     from fastapi.testclient import TestClient
 
-    from api.core.mongo import get_db
-    from api.deps import get_storage
+    from api.shared.infrastructure.mongo import get_db
+    from api.shared.interface.dependencies import get_storage
     from api.main import create_app
-    from api.services.storage_service import InMemoryObjectStore, StorageService
+    from api.shared.infrastructure.storage import InMemoryObjectStore, StorageService
 
     monkeypatch.setattr(settings, "RATE_LIMIT_ENABLED", False)
 
@@ -259,7 +270,7 @@ def client(monkeypatch, mailbox):
 
     # The mailer is built inside the service, so it is replaced where it is
     # built rather than injected through the route.
-    monkeypatch.setattr("api.services.auth_service.build_mailer", lambda: mailbox)
+    monkeypatch.setattr("api.identity.application.auth_service.build_mailer", lambda: mailbox)
 
     with TestClient(app) as started:
         started.database = database
@@ -278,7 +289,7 @@ def api_school(client):
     school's published structure, set up by `scripts/seed.py` - so they are
     written directly. Everything a test goes on to do with them goes over HTTP.
     """
-    from api.repositories.school_repository import (
+    from api.school.infrastructure.school_repository import (
         DepartmentRepository,
         LearningAreaRepository,
         SchoolRepository,
@@ -287,7 +298,7 @@ def api_school(client):
 
     db = client.database
     school = SchoolRepository(db).add(
-        D.School(
+        School(
             name="Paliparan III Senior High School",
             division="Dasmarinas City",
             cluster="Cluster VIII",
@@ -295,10 +306,10 @@ def api_school(client):
         )
     )
     department = DepartmentRepository(db).add(
-        D.Department(school_id=school.id, code="SCIENCE", name="Science")
+        Department(school_id=school.id, code="SCIENCE", name="Science")
     )
     area = LearningAreaRepository(db).add(
-        D.LearningArea(
+        LearningArea(
             school_id=school.id,
             code="GENSCI",
             name="General Science",
@@ -307,7 +318,7 @@ def api_school(client):
         )
     )
     section = SectionRepository(db).add(
-        D.Section(
+        Section(
             school_id=school.id,
             name="ACAD STEM 11-1",
             grade_level=11,

@@ -14,7 +14,11 @@ from __future__ import annotations
 
 import pytest
 
-from utils.omr.scanner import AMBIGUITY_RATIO, FILL_THRESHOLD, GridBubbleDetector
+from api.scanning.infrastructure.omr_scanner import (
+    AMBIGUITY_RATIO,
+    FILL_THRESHOLD,
+    GridBubbleDetector,
+)
 
 OPTIONS = ("A", "B", "C", "D", "E")
 

@@ -11,21 +11,21 @@ from __future__ import annotations
 import pytest
 from pymongo.errors import DuplicateKeyError
 
-import api.models.documents as D
-from api.core.indexes import ensure_indexes
-from api.models.enums import AdminType, UserRole
-from api.repositories.profile_repository import ProfileRepository
+from api.identity.domain.account import AdministratorProfile, Profile
+from api.identity.domain.roles import AdminType, UserRole
+from api.identity.infrastructure.profile_repository import ProfileRepository
+from api.shared.infrastructure.indexes import ensure_indexes
 
 
-def _profile(username: str, email: str, school_id) -> D.Profile:
-    return D.Profile(
+def _profile(username: str, email: str, school_id) -> Profile:
+    return Profile(
         role=UserRole.administrator,
         last_name="Gonzales",
         first_name="Eorico",
         username=username,
         email=email,
         school_id=school_id,
-        administrator_profile=D.AdministratorProfile(admin_type=AdminType.assessment_coordinator),
+        administrator_profile=AdministratorProfile(admin_type=AdminType.assessment_coordinator),
     )
 
 
@@ -87,7 +87,7 @@ def test_a_teacher_without_a_username_gets_no_key(db, school):
     as plainly unique.
     """
     saved = ProfileRepository(db).add(
-        D.Profile(
+        Profile(
             role=UserRole.subject_teacher,
             last_name="Dela Cruz",
             first_name="Maria",

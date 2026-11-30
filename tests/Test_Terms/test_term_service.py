@@ -9,12 +9,12 @@ from __future__ import annotations
 
 import pytest
 
-from api.core.exceptions import ConflictError, ValidationError
-from api.models.enums import TermStatus
-from api.repositories.class_repository import ClassRepository
-from api.repositories.school_repository import SchoolRepository
-from api.repositories.term_repository import TermRepository
-from api.services.term_service import TermService, normalise_school_year
+from api.school.application.term_service import TermService, normalise_school_year
+from api.school.domain.model import TermStatus
+from api.school.infrastructure.class_repository import ClassRepository
+from api.school.infrastructure.school_repository import SchoolRepository
+from api.school.infrastructure.term_repository import TermRepository
+from api.shared.domain.errors import ConflictError, ValidationError
 
 
 @pytest.fixture

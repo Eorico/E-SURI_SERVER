@@ -25,11 +25,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from pymongo.errors import PyMongoError
 
-from api.core.config import settings
-from api.core.indexes import SCHEMA, index_report
-from api.core.mongo import get_database, ping
-from api.models.documents import COLLECTIONS
-from api.models.enums import RoleName, UserRole
+from api.shared.infrastructure.config import settings
+from api.shared.infrastructure.indexes import SCHEMA, index_report
+from api.shared.infrastructure.mongo import get_database, ping
+from api.shared.infrastructure.collections import COLLECTIONS
+from api.identity.domain.roles import RoleName, UserRole
 
 OK, WARN, FAIL = "ok  ", "warn", "FAIL"
 _results: list[tuple[str, str, str]] = []
