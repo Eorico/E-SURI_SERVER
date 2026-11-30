@@ -67,7 +67,7 @@ def test_a_refused_promotion_leaves_the_account_as_it_was(
     promote(client, coordinator_session, user_id, role="administrator")
 
     document = stored(client, user_id)
-    assert document["role"] == "subject_teacher"
+    assert document["role"] == "teacher/subject-teacher"
     assert document.get("administrator_profile") is None
 
 
@@ -81,8 +81,9 @@ def test_each_school_wide_kind_is_saved_as_itself(
 
     assert response.status_code == 200, response.text
     document = stored(client, user_id)
-    assert document["role"] == "administrator"
-    assert document["administrator_profile"]["admin_type"] == kind
+    # The kind is spelled out in the role itself, not left in a second field.
+    assert document["role"] == "administrator/" + kind.replace("_", "-")
+    assert "admin_type" not in (document.get("administrator_profile") or {})
 
 
 def test_a_master_teacher_is_saved_with_their_department(
@@ -101,9 +102,9 @@ def test_a_master_teacher_is_saved_with_their_department(
     )
 
     assert response.status_code == 200, response.text
-    details = stored(client, user_id)["administrator_profile"]
-    assert details["admin_type"] == "master_teacher"
-    assert details["department_id"] == department
+    document = stored(client, user_id)
+    assert document["role"] == "administrator/master-teacher"
+    assert document["administrator_profile"]["department_id"] == department
 
 
 def test_a_master_teacher_without_a_department_is_refused(
@@ -197,7 +198,7 @@ def test_demoting_an_administrator_clears_their_details(
 
     assert response.status_code == 200, response.text
     document = stored(client, user_id)
-    assert document["role"] == "subject_teacher"
+    assert document["role"] == "teacher/subject-teacher"
     assert document.get("administrator_profile") is None
 
 
@@ -232,7 +233,7 @@ def test_demoting_to_coordinator_also_clears_them(
 
     assert response.status_code == 200, response.text
     document = stored(client, user_id)
-    assert document["role"] == "subject_coordinator"
+    assert document["role"] == "teacher/subject-coordinator"
     assert document.get("administrator_profile") is None
 
 

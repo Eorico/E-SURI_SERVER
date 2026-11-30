@@ -255,7 +255,9 @@ class MongoRepository(Generic[T]):
         for field, value in changes.items():
             setattr(obj, field, value)
 
-        payload = {field: _bson(value) for field, value in changes.items()}
+        # Through the document's own encoding, so a field stored differently
+        # from how it is held - a role, a derived key - is written correctly.
+        payload = obj.changes_payload(changes)
         if hasattr(obj, "updated_at"):
             stamped = datetime.now(timezone.utc)
             obj.updated_at = stamped

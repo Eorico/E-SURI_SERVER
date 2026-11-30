@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime, timezone
-from typing import Any
+from typing import Any, ClassVar, Iterable
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -48,6 +48,7 @@ from api.models.enums import (
     MasteryLevel,
     ReportStatus,
     ResponseFlag,
+    RoleName,
     SubmissionStatus,
     TemplateStatus,
     TermStatus,
@@ -115,6 +116,23 @@ class Doc(BaseModel):
         payload = self.to_bson()
         payload.pop("_id", None)
         return payload
+
+    #: Stored fields worked out from other fields. Changing a key rewrites the
+    #: fields listed against it as well, so an update can never store one
+    #: half of a pair - a new role beside the old kind of administrator.
+    derived_fields: ClassVar[dict[str, tuple[str, ...]]] = {}
+
+    def changes_payload(self, fields: Iterable[str]) -> dict[str, Any]:
+        """The stored form of some fields, plus whatever is derived from them.
+
+        Built from `to_bson`, so a partial update writes exactly what a full
+        insert would have written for those fields - one encoding, not two.
+        """
+        names = set(fields)
+        for field in list(names):
+            names.update(self.derived_fields.get(field, ()))
+        stored = self.to_changes()
+        return {name: stored[name] for name in names if name in stored}
 
 
 class TimestampedDoc(Doc):
@@ -196,6 +214,21 @@ def _unique_by(items: list, attribute: str, label: str) -> list:
     return items
 
 
+class EmbeddedDoc(BaseModel):
+    """A sub-document: stored inside its parent, never on its own.
+
+    Shares the parent's tolerance for fields it no longer declares, and its
+    insistence that every datetime read back is UTC.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _utc_on_naive_datetimes(cls, data: Any) -> Any:
+        return _utc_naive(data) if isinstance(data, dict) else data
+
+
 # --------------------------------------------------------------------------- #
 # Organisation                                                                 #
 # --------------------------------------------------------------------------- #
@@ -274,7 +307,7 @@ class Section(TimestampedDoc):
 # --------------------------------------------------------------------------- #
 # People                                                                       #
 # --------------------------------------------------------------------------- #
-class CoordinatorAssignment(BaseModel):
+class CoordinatorAssignment(EmbeddedDoc):
     """The learning area a subject coordinator is responsible for.
 
     Embedded rather than referenced, so a profile and its role details are one
@@ -285,37 +318,24 @@ class CoordinatorAssignment(BaseModel):
     `_assignment_matches_role` below refuses the combination outright.
     """
 
-    model_config = ConfigDict(extra="ignore")
-
-    _utc = model_validator(mode="before")(
-        classmethod(lambda cls, data: _utc_naive(data) if isinstance(data, dict) else data)
-    )
-
-    #: Always `subject_coordinator`. Kept so a stored sub-document still states
-    #: which role it belongs to, as the old composite key did.
-    role: UserRole = UserRole.subject_coordinator
     learning_area_id: uuid.UUID
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
 
 
-class AdministratorProfile(BaseModel):
+class AdministratorProfile(EmbeddedDoc):
     """Which kind of administrator someone is, and what they oversee.
 
     `department_id` is required for a master teacher and meaningless for the
     other two - an assessment coordinator and a school head both see the whole
     school, so there is nothing to scope them to. That pairing was a CHECK
     constraint; it is validated here instead.
+
+    In the database the kind is not stored here: it is the second half of the
+    profile's role, `administrator/master-teacher`, so there is one place that
+    says it. `Profile` puts it back on the way in.
     """
 
-    model_config = ConfigDict(extra="ignore")
-
-    _utc = model_validator(mode="before")(
-        classmethod(lambda cls, data: _utc_naive(data) if isinstance(data, dict) else data)
-    )
-
-    #: Always `administrator`.
-    role: UserRole = UserRole.administrator
     admin_type: AdminType
     department_id: uuid.UUID | None = None
     created_at: datetime = Field(default_factory=utcnow)
@@ -351,7 +371,20 @@ class Profile(TimestampedDoc):
 
     Role-specific details are embedded beside it - see the two classes above -
     so a teacher's document still carries no field that could not apply to them.
+
+    **The role is stored in full** - `administrator/assessment-coordinator`,
+    `teacher/subject-teacher` (see `RoleName`) - so the database says what
+    someone is without a second field to read. In memory it stays split into
+    `role` and `admin_type`, which is what the permission table and the API
+    speak; `_read_stored_role` and `to_bson` translate at the boundary.
     """
+
+    #: Fields stored together: an update to one rewrites the others with it.
+    derived_fields: ClassVar[dict[str, tuple[str, ...]]] = {
+        "role": ("administrator_profile",),
+        "administrator_profile": ("role",),
+        "username": ("username_key",),
+    }
 
     role: UserRole = UserRole.subject_teacher
     #: DepEd records a name in parts, and reports sort on the surname, so the
@@ -395,6 +428,29 @@ class Profile(TimestampedDoc):
     failed_sign_ins: int = 0
     locked_until: datetime | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def _read_stored_role(cls, data: Any) -> Any:
+        """Split a stored `administrator/master-teacher` back into its parts.
+
+        The kind goes back into `administrator_profile`, beside the department
+        that was stored there. Documents written before the full name - a
+        plain `administrator` with the kind inside the sub-document - pass
+        through untouched and read exactly as they always did.
+        """
+        if not isinstance(data, dict):
+            return data
+        stored = data.get("role")
+        if not isinstance(stored, str) or RoleName.SEPARATOR not in stored:
+            return data
+        name = RoleName.parse(stored)
+        data = {**data, "role": name.role.value}
+        if name.admin_type is not None:
+            details = data.get("administrator_profile")
+            details = dict(details) if isinstance(details, dict) else {}
+            data["administrator_profile"] = {**details, "admin_type": name.admin_type.value}
+        return data
+
     @model_validator(mode="after")
     def _administrator_has_a_kind(self) -> "Profile":
         """An administrator is always one of the three kinds.
@@ -403,20 +459,24 @@ class Profile(TimestampedDoc):
         what decides their permissions and their workspace, so an
         administrator without one can sign in and do nothing. The services
         refuse to create one; this refuses to *store* one, which also covers
-        a path nobody has written yet.
+        a path nobody has written yet. The rule itself lives on `RoleName`.
 
         A model validator rather than a field validator: a field validator
         never runs for a field that was left at its default, and "left at its
         default" is exactly the case being refused.
         """
-        if self.role is UserRole.administrator and (
-            self.administrator_profile is None or self.administrator_profile.admin_type is None
-        ):
-            raise ValueError(
-                "An administrator must be an assessment coordinator, a master teacher "
-                "or a school head."
-            )
+        RoleName(self.role, self.admin_type)
         return self
+
+    def to_bson(self) -> dict[str, Any]:
+        """Stored with the role in full, and the kind said once - in the role."""
+        document = super().to_bson()
+        document["role"] = str(self.role_name)
+        document["username_key"] = self.username.strip().lower() if self.username else None
+        details = document.get("administrator_profile")
+        if isinstance(details, dict):
+            details.pop("admin_type", None)
+        return document
 
     @model_validator(mode="after")
     def _derive_username_key(self) -> "Profile":
@@ -481,6 +541,11 @@ class Profile(TimestampedDoc):
             given = f"{given} {initial}." if len(initial) == 1 else f"{given} {initial}"
         surname = f"{self.last_name} {self.suffix}" if self.suffix else self.last_name
         return f"{surname}, {given}"
+
+    @property
+    def role_name(self) -> RoleName:
+        """The role in full - `administrator/school-head` - as it is stored."""
+        return RoleName(self.role, self.admin_type)
 
     @property
     def admin_type(self) -> AdminType | None:
@@ -566,15 +631,13 @@ class Competency(TimestampedDoc):
     description: str
 
 
-class AnswerKey(BaseModel):
+class AnswerKey(EmbeddedDoc):
     """One item's correct option, embedded in its assessment.
 
     Embedded because a key is never read without the assessment it belongs to,
     and is replaced wholesale when a teacher edits it. Sixty items is a tiny
     array; as a table it was sixty rows and a join on every scan.
     """
-
-    model_config = ConfigDict(extra="ignore")
 
     item_no: int = Field(ge=1)
     correct_option: str
@@ -634,7 +697,7 @@ class AnswerSheet(TimestampedDoc):
 # --------------------------------------------------------------------------- #
 # Scanning                                                                     #
 # --------------------------------------------------------------------------- #
-class Response(BaseModel):
+class Response(EmbeddedDoc):
     """One item's answer, embedded in its submission.
 
     This is the embed that matters most. As a table it was one row per item per
@@ -643,8 +706,6 @@ class Response(BaseModel):
     them back together. They are only ever read as "this submission's answers",
     which is exactly what an embedded array is for.
     """
-
-    model_config = ConfigDict(extra="ignore")
 
     item_no: int = Field(ge=1)
     #: None when blank; several letters when the learner shaded more than one.
@@ -711,14 +772,12 @@ class ItemAnalysis(TimestampedDoc):
     distribution: dict | None = None
 
 
-class LeastMastered(BaseModel):
+class LeastMastered(EmbeddedDoc):
     """One of the five least-mastered competencies a coordinator encodes.
 
     Embedded: there are at most five, they are always read with the report, and
     they are ordered by `position` rather than queried on their own.
     """
-
-    model_config = ConfigDict(extra="ignore")
 
     #: 1..5 - "Least Mastered Competency #1" through "#5".
     position: int = Field(ge=1, le=5)

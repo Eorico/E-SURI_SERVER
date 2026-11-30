@@ -35,6 +35,7 @@ class StubProfile:
     def __init__(self, *, is_active: bool = True) -> None:
         self.id = USER_ID
         self.role = UserRole.subject_teacher
+        self.role_name = "teacher/subject-teacher"
         self.last_name = "Dela Cruz"
         self.first_name = "Maria"
         self.middle_initial = "S"

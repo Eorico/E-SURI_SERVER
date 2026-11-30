@@ -8,7 +8,7 @@ from pymongo import ASCENDING
 
 from api.core.cache import PRINCIPAL_TTL_SECONDS, cached
 from api.models.documents import CoordinatorAssignment, Profile
-from api.models.enums import UserRole
+from api.models.enums import RoleName, UserRole
 from api.repositories.base import MongoRepository, as_uuid
 
 
@@ -58,7 +58,7 @@ class ProfileRepository(MongoRepository[Profile]):
         return self.first(username_key=username.strip().lower())
 
     def by_role(self, role: UserRole) -> list[Profile]:
-        return self.list(role=role)
+        return self.find({"role": _stored(role)})
 
     def teachers_in_learning_area(self, learning_area_id: uuid.UUID) -> list[Profile]:
         """Teachers who hold a class in this learning area.
@@ -90,10 +90,42 @@ class ProfileRepository(MongoRepository[Profile]):
         One query against the embedded assignment: `ix_users_role` narrows it
         and the document carries the area, so there is nothing to join.
         """
-        return self.first(
-            role=UserRole.subject_coordinator,
-            **{"coordinator_assignment.learning_area_id": learning_area_id},
+        found = self.find(
+            {
+                "role": _stored(UserRole.subject_coordinator),
+                "coordinator_assignment.learning_area_id": learning_area_id,
+            },
+            limit=1,
         )
+        return found[0] if found else None
+
+
+    #: The fields whose stored form `RoleName` changed.
+    _ROLE_FIELDS = ("role", "administrator_profile", "coordinator_assignment")
+
+    def rewrite_stored_roles(self) -> int:
+        """Bring every account to the current stored form; returns how many changed.
+
+        Reads each document through `Profile` - which understands both the old
+        and the new form - and writes back what it would store today. Safe to
+        run any number of times: an account already in the current form is
+        left alone.
+        """
+        changed = 0
+        for document in self.collection.find({}):
+            current = Profile.model_validate(document).changes_payload(self._ROLE_FIELDS)
+            if all(document.get(field) == value for field, value in current.items()):
+                continue
+            self.collection.update_one({"_id": document["_id"]}, {"$set": current})
+            changed += 1
+        if changed:
+            self._invalidate()
+        return changed
+
+
+def _stored(role: UserRole) -> dict:
+    """Matches a role however it is stored - in full, or the older single word."""
+    return {"$in": RoleName.all_for(role)}
 
 
 class CoordinatorAssignmentRepository:

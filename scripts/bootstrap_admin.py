@@ -32,14 +32,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from api.core.config import settings
 from api.core.mongo import get_database, ping
-from api.models.documents import AdministratorProfile
 from api.models.enums import AdminType, UserRole
 from api.repositories.auth_repository import EmailTokenRepository, SessionRepository
 from api.repositories.profile_repository import (
     CoordinatorAssignmentRepository,
     ProfileRepository,
 )
-from api.repositories.school_repository import LearningAreaRepository, SchoolRepository
+from api.repositories.school_repository import (
+    DepartmentRepository,
+    LearningAreaRepository,
+    SchoolRepository,
+)
 from api.services.auth_service import AuthService, MongoAuthGateway
 
 MIN_PASSWORD = 12
@@ -126,6 +129,7 @@ def main() -> int:
         schools=schools,
         learning_areas=LearningAreaRepository(db),
         assignments=CoordinatorAssignmentRepository(db),
+        departments=DepartmentRepository(db),
     )
 
     existing = profiles.by_email(email)
@@ -134,13 +138,13 @@ def main() -> int:
             print(f"{email} is already a {admin_type.value}.")
             return 0
 
-        service.assign_role(user_id=existing.id, role=UserRole.administrator)
-        refreshed = profiles.get(existing.id)
-        profiles.update(
-            refreshed,
-            administrator_profile=AdministratorProfile(
-                admin_type=admin_type, department_id=department_id
-            ),
+        # The kind goes in with the promotion: an administrator without one
+        # is refused, so there is no in-between state to pass through.
+        service.assign_role(
+            user_id=existing.id,
+            role=UserRole.administrator,
+            admin_type=admin_type,
+            department_id=department_id,
         )
         print(f"Promoted {email} to {admin_type.value}.")
         return 0

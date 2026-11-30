@@ -29,6 +29,7 @@ from api.core.config import settings
 from api.core.indexes import SCHEMA, index_report
 from api.core.mongo import get_database, ping
 from api.models.documents import COLLECTIONS
+from api.models.enums import RoleName, UserRole
 
 OK, WARN, FAIL = "ok  ", "warn", "FAIL"
 _results: list[tuple[str, str, str]] = []
@@ -215,7 +216,9 @@ def check_data() -> None:
         else:
             record(OK, name, str(found))
 
-    administrators = db["users"].count_documents({"role": "administrator"})
+    administrators = db["users"].count_documents(
+        {"role": {"$in": RoleName.all_for(UserRole.administrator)}}
+    )
     if administrators == 0:
         record(
             FAIL,

@@ -200,6 +200,10 @@ class ResendCodeRequest(DTO):
 class ProfileOut(ORMDto):
     id: uuid.UUID
     role: UserRole
+    #: The role in full, as stored: "administrator/assessment-coordinator".
+    #: `role` and `admin_type` carry the same thing split in two, and stay
+    #: because that is what the client already reads.
+    role_name: str
     last_name: str
     first_name: str
     middle_initial: str | None = None
@@ -233,6 +237,11 @@ class ProfileOut(ORMDto):
     #: cannot use. Advisory only - every route enforces the same rules
     #: server-side, so ignoring this list gains a client nothing.
     permissions: list[str] = []
+
+    @field_validator("role_name", mode="before")
+    @classmethod
+    def _spelled_out(cls, value):
+        return str(value)
 
 
 class ProfileUpdate(DTO):

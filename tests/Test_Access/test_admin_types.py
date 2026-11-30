@@ -14,7 +14,7 @@ import uuid
 import pytest
 
 from api.models import documents as D
-from api.models.enums import AdminType, TermStatus, UserRole
+from api.models.enums import AdminType, RoleName, TermStatus, UserRole
 from db import seed_data
 
 
@@ -32,11 +32,9 @@ def test_administrator_splits_into_three_types():
 def test_the_three_types_all_sit_under_one_role():
     """They are administrators first; the type narrows what they reach."""
     for kind in AdminType:
-        details = D.AdministratorProfile(
-            admin_type=kind,
-            department_id=uuid.uuid4() if kind is AdminType.master_teacher else None,
-        )
-        assert details.role is UserRole.administrator
+        name = RoleName(UserRole.administrator, kind)
+        assert str(name).startswith("administrator/")
+        assert name.role is UserRole.administrator
 
 
 def test_administrator_details_cannot_be_attached_to_anyone_else():
