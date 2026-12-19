@@ -21,7 +21,7 @@ from api.reporting.interface.schemas import (
 
 XLSM_MEDIA_TYPE = "application/vnd.ms-excel.sheet.macroEnabled.12"
 
-class ReportRoutes:
+class EqwartReportRoutes:
     def __init__(self) -> None:
         self.router = APIRouter(prefix="/reports/eqwart", tags=["eqwart"])
         r = self.router
@@ -112,4 +112,4 @@ class ReportRoutes:
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
 
-router = ReportRoutes().router
+router = EqwartReportRoutes().router
