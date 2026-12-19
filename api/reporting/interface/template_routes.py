@@ -155,6 +155,7 @@ class TemplateRoutes:
         return ReportTemplateDetail.model_validate(template)
 
     def dry_run(
+        self,
         template_id: uuid.UUID,
         _: Principal = Depends(Requires(Permission.TEMPLATE_MANAGE)),
         service: TemplateService = Depends(get_template_service),
@@ -165,5 +166,6 @@ class TemplateRoutes:
         return TemplateDryRunOut(
             passed=result.passed, problems=result.problems, sheets_checked=result.sheets_checked
         )
+
 
 router = TemplateRoutes().router

@@ -21,33 +21,40 @@ from api.identity.infrastructure.tokens import read_file_token
 from api.shared.infrastructure.storage import StorageService
 from api.shared.interface.dependencies import get_storage
 
-router = APIRouter(prefix="/files", tags=["files"])
+
+class FileRoutes:
+    def __init__(self) -> None:
+        self.router = APIRouter(prefix="/files", tags=["files"])
+        self.router.add_api_route(
+            "/{token}",
+            self.download,
+            methods=["GET"],
+            summary="Download a stored file",
+            response_class=Response,
+            responses={
+                200: {"content": {"application/octet-stream": {}}},
+                401: {"description": "The link has expired or was not signed by this server."},
+                404: {"description": "The file is no longer stored."},
+            },
+        )
+
+    def download(self, token: str, storage: StorageService = Depends(get_storage)) -> Response:
+        """Stream the file a signed token names."""
+        bucket, path = read_file_token(token)
+        data, content_type = storage.store.open(bucket, path)
+        return Response(
+            content=data,
+            media_type=content_type,
+            headers={
+                # Private: the URL is a capability, so a shared cache must never
+                # hold the bytes where another viewer could be handed them.
+                "Cache-Control": "private, max-age=300",
+                "Content-Length": str(len(data)),
+                # Stops a browser from deciding an uploaded file is HTML and
+                # running it against this origin.
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
 
 
-@router.get(
-    "/{token}",
-    summary="Download a stored file",
-    response_class=Response,
-    responses={
-        200: {"content": {"application/octet-stream": {}}},
-        401: {"description": "The link has expired or was not signed by this server."},
-        404: {"description": "The file is no longer stored."},
-    },
-)
-def download(token: str, storage: StorageService = Depends(get_storage)) -> Response:
-    """Stream the file a signed token names."""
-    bucket, path = read_file_token(token)
-    data, content_type = storage.store.open(bucket, path)
-    return Response(
-        content=data,
-        media_type=content_type,
-        headers={
-            # Private: the URL is a capability, so a shared cache must never
-            # hold the bytes where another viewer could be handed them.
-            "Cache-Control": "private, max-age=300",
-            "Content-Length": str(len(data)),
-            # Stops a browser from deciding an uploaded file is HTML and
-            # running it against this origin.
-            "X-Content-Type-Options": "nosniff",
-        },
-    )
+router = FileRoutes().router

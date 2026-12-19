@@ -155,3 +155,11 @@ def test_reading_an_unknown_template_is_a_404(client, coordinator_session):
     )
 
     assert response.status_code == 404, response.text
+
+
+def test_dry_running_an_unknown_template_is_a_404(client, coordinator_session):
+    response = client.post(
+        f"{BASE}/{uuid.uuid4()}/dry-run", headers=coordinator_session["headers"]
+    )
+
+    assert response.status_code == 404, response.text

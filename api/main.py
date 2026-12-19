@@ -7,6 +7,9 @@ editing this file (OCP).
 
 from __future__ import annotations
 
+import shared.http_session
+import shared.transport
+import shared.session
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
