@@ -66,9 +66,6 @@ class LearningAreaRepository(MongoRepository[LearningArea]):
     def by_code(self, school_id: uuid.UUID, code: str) -> LearningArea | None:
         return self.first(school_id=school_id, code=code)
 
-    def by_sheet_name(self, sheet_name: str) -> LearningArea | None:
-        return self.first(sheet_name=sheet_name)
-
     @cached()
     def ordered(self, school_id: uuid.UUID) -> list[LearningArea]:
         """The subject list, which every report and picker reads."""

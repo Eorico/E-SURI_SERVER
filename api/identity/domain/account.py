@@ -4,6 +4,7 @@ document - with the role details embedded beside it.
 
 from __future__ import annotations
 
+import enum
 import uuid
 from datetime import datetime, timedelta
 from typing import Any, ClassVar
@@ -13,6 +14,18 @@ from pydantic import Field, field_validator, model_validator
 from api.identity.domain.permissions import permissions_for
 from api.identity.domain.roles import AdminType, RoleName, UserRole
 from api.shared.domain.model import EmbeddedDoc, TimestampedDoc, utcnow
+
+
+class Sex(str, enum.Enum):
+    """The sex a member of staff gave at registration.
+
+    Asked of every role - subject teacher, coordinator and administrator. It
+    has one use in the interface: which teacher mascot keeps them company in
+    the sidebar.
+    """
+
+    male = "male"
+    female = "female"
 
 
 class CoordinatorAssignment(EmbeddedDoc):
@@ -103,6 +116,9 @@ class Profile(TimestampedDoc):
     middle_initial: str | None = None
     #: DepEd's "name extension": Jr., Sr., III. Most staff have none.
     suffix: str | None = None
+    #: Asked at registration. None only on accounts made before it was asked,
+    #: which the interface treats as unspecified.
+    sex: Sex | None = None
     #: Stored exactly as the person typed it, because it is shown back to them
     #: and "Admin_Eorico" is not "admin_eorico" to the person who chose it.
     username: str | None = None

@@ -16,22 +16,6 @@ from typing import Any
 
 from openpyxl.utils import column_index_from_string, get_column_letter
 
-#: The header fields a sheet is expected to carry. Anything missing simply is
-#: not written, so an older or trimmed template still exports.
-HEADER_FIELDS = (
-    "division",
-    "cluster",
-    "school",
-    "school_year",
-    "learning_area",
-    "grade_level",
-    "item_count",
-    "total_examinees",
-    "total_sections",
-)
-
-SIGNATORY_FIELDS = ("key_teacher", "reviewed_by", "approved_by")
-
 
 class MappingError(ValueError):
     """The mapping is internally inconsistent and cannot be trusted."""

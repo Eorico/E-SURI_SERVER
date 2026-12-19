@@ -241,15 +241,6 @@ class MongoRepository(Generic[T]):
         cursor = self.collection.find(query).sort(list(sort or self.default_sort))
         return self._many(cursor.limit(limit) if limit else cursor)
 
-    def ids_matching(self, collection: str, query: dict[str, Any]) -> list[Any]:
-        """The `_id`s of another collection's matching documents.
-
-        The two-step that replaced a join: narrow on an indexed field there,
-        then fetch by primary key here.
-        """
-        found = self.other(collection).find(query, projection={"_id": 1})
-        return [as_uuid(document["_id"]) for document in found]
-
     def save(self, obj: T) -> T:
         """Write whatever the entity changed about itself since it was loaded.
 
@@ -322,36 +313,6 @@ class MongoRepository(Generic[T]):
     def _many(self, documents: Iterable[dict[str, Any]]) -> list[T]:
         return [self.model.model_validate(document) for document in documents]
 
-    def _aggregate(self, pipeline: list[dict[str, Any]]) -> list[T]:
-        return self._many(self.collection.aggregate(pipeline))
-
-    @staticmethod
-    def _lookup(
-        *, collection: str, local: str, as_field: str, unwind: bool = True
-    ) -> list[dict[str, Any]]:
-        """A server-side join that fills one hydration slot.
-
-        `preserveNullAndEmptyArrays` keeps the parent when there is nothing to
-        join. That is not a detail: there are no foreign keys, so an id can
-        point at a document that has been deleted, and such a record must still
-        be listable with the slot empty rather than vanish from the result.
-        """
-        stages: list[dict[str, Any]] = [
-            {
-                "$lookup": {
-                    "from": collection,
-                    "localField": local,
-                    "foreignField": "_id",
-                    "as": as_field,
-                }
-            }
-        ]
-        if unwind:
-            stages.append(
-                {"$unwind": {"path": f"${as_field}", "preserveNullAndEmptyArrays": True}}
-            )
-        return stages
-
 
 def _bson(value: Any) -> Any:
     """Make one value storable. See `bson_safe` in `api.shared.domain.model`."""
@@ -364,11 +325,6 @@ def _bson(value: Any) -> Any:
     if isinstance(value, (list, tuple)):
         return [_bson(item) for item in value]
     return bson_safe(value)
-
-
-def new_id() -> uuid.UUID:
-    """A fresh document id, for the few callers that need one before inserting."""
-    return uuid.uuid4()
 
 
 # --------------------------------------------------------------------------- #
@@ -427,26 +383,11 @@ class EmbeddedRepository(Generic[E]):
 
     def first(self, **filters: Any) -> E | None:
         """One item, located by its parent plus any field on the item itself."""
-        parent_id = filters.pop(self.parent_key, None)
-        if parent_id is None:
-            raise ValueError(f"{type(self).__name__}.first needs {self.parent_key}")
-        for item in self.for_parent(parent_id):
-            if all(getattr(item, key, None) == value for key, value in filters.items()):
-                return item
-        return None
+        return next(iter(self.list(**filters)), None)
 
     def list(self, **filters: Any) -> list[E]:
-        parent_id = filters.pop(self.parent_key, None)
-        if parent_id is None:
-            raise ValueError(f"{type(self).__name__}.list needs {self.parent_key}")
-        items = self.for_parent(parent_id)
-        if not filters:
-            return items
-        return [
-            item
-            for item in items
-            if all(getattr(item, key, None) == value for key, value in filters.items())
-        ]
+        parent_id = self._parent_id(filters, "list")
+        return [item for item in self.for_parent(parent_id) if _matches(item, filters)]
 
     def count(self, **filters: Any) -> int:
         return len(self.list(**filters))
@@ -470,39 +411,18 @@ class EmbeddedRepository(Generic[E]):
         for field, value in changes.items():
             setattr(item, field, value)
 
-        parent_id = getattr(item, self.parent_key)
-        key = getattr(item, self.order_by)
-        kept = [
-            other for other in self.for_parent(parent_id)
-            if getattr(other, self.order_by) != key
-        ]
-        self._write(parent_id, kept + [item])
+        self._write(getattr(item, self.parent_key), self._others(item) + [item])
         return item
 
     def delete(self, item: E) -> None:
-        parent_id = getattr(item, self.parent_key)
-        key = getattr(item, self.order_by)
-        self._write(
-            parent_id,
-            [
-                other for other in self.for_parent(parent_id)
-                if getattr(other, self.order_by) != key
-            ],
-        )
+        self._write(getattr(item, self.parent_key), self._others(item))
 
     def delete_where(self, **filters: Any) -> int:
         """Clear the array, or the part of it that matches."""
-        parent_id = filters.pop(self.parent_key, None)
-        if parent_id is None:
-            raise ValueError(f"{type(self).__name__}.delete_where needs {self.parent_key}")
-
+        parent_id = self._parent_id(filters, "delete_where")
         before = self.for_parent(parent_id)
-        kept = [
-            item
-            for item in before
-            if filters
-            and not all(getattr(item, key, None) == value for key, value in filters.items())
-        ]
+        # No filter beyond the parent means clear it all.
+        kept = [item for item in before if filters and not _matches(item, filters)]
         self._write(parent_id, kept)
         return len(before) - len(kept)
 
@@ -511,6 +431,22 @@ class EmbeddedRepository(Generic[E]):
         stored = list(items)
         self._write(parent_id, stored)
         return stored
+
+    def _parent_id(self, filters: dict[str, Any], action: str) -> Any:
+        """Take the parent's id out of the filters; every query needs one."""
+        parent_id = filters.pop(self.parent_key, None)
+        if parent_id is None:
+            raise ValueError(f"{type(self).__name__}.{action} needs {self.parent_key}")
+        return parent_id
+
+    def _others(self, item: E) -> list[E]:
+        """Everything else in the item's array."""
+        key = getattr(item, self.order_by)
+        return [
+            other
+            for other in self.for_parent(getattr(item, self.parent_key))
+            if getattr(other, self.order_by) != key
+        ]
 
     def _write(self, parent_id: Any, items: Sequence[E]) -> None:
         """Validate the whole array through the parent, then store it.
@@ -532,6 +468,10 @@ class EmbeddedRepository(Generic[E]):
         # The array lives inside the parent document, so a cached read of that
         # parent now holds the old array.
         invalidate(COLLECTIONS[self.parent_model])
+
+
+def _matches(item: Any, filters: dict[str, Any]) -> bool:
+    return all(getattr(item, key, None) == value for key, value in filters.items())
 
 
 def _group_by(items: Sequence[Any], attribute: str) -> dict[Any, list[Any]]:

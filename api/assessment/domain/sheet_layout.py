@@ -61,11 +61,6 @@ class SheetLayout:
             options = tuple(options)
         return cls(item_count=item_count, options=options)
 
-    @classmethod
-    def for_assessment_type(cls, assessment_type: str) -> "SheetLayout":
-        """30 items for summative (st1/st2), 60 for pre/post/term."""
-        return cls.for_item_count(30 if assessment_type in {"st1", "st2"} else 60)
-
     # --- derived shape ----------------------------------------------------
     @property
     def column_count(self) -> int:
@@ -110,9 +105,6 @@ class SheetLayout:
 
         object.__setattr__(self, "_positions", positions)
         return positions
-
-    def bubbles_for_item(self, item_no: int) -> list[BubblePosition]:
-        return [bubble for bubble in self.bubbles() if bubble.item_no == item_no]
 
     def grouped_bubbles(self) -> dict[int, list[BubblePosition]]:
         grouped: dict[int, list[BubblePosition]] = {}

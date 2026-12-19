@@ -100,14 +100,6 @@ class ScoreSummary:
     def mean_percent(self) -> float:
         return percent(self.mean, self.item_count)
 
-    @property
-    def median_percent(self) -> float:
-        return percent(self.median, self.item_count)
-
-    @property
-    def stdev_percent(self) -> float:
-        return percent(self.stdev, self.item_count)
-
 
 def summarise_scores(scores: list[int], item_count: int) -> ScoreSummary:
     """Build the whole statistics block from a list of raw scores."""

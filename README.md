@@ -78,6 +78,12 @@ module imports a framework, a database driver or an outer layer.
 - **DRY.** One base entity (`Doc`), one sub-document base (`EmbeddedDoc`), one
   repository base, one error-to-status table, one encoding for inserts and
   updates (`Doc.changes_payload`).
+- **KISS.** The plainest code that does the job, inside the layers above. No
+  method, dependency or constant is kept "in case": if nothing calls it, it is
+  deleted, and git still has it. A rule repeated in three places becomes one
+  small helper (`_check_image`, `EmbeddedRepository._parent_id`, `_reply`),
+  and a deep loop is flattened by reading the data first and capping it after.
+  A function should read top to bottom in the order things happen.
 
 ## Setup
 

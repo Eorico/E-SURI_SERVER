@@ -32,10 +32,6 @@ class EnrollmentStatus(str, enum.Enum):
 MAX_SECTIONS_PER_LEARNING_AREA = 21
 
 
-#: Table 2 of the EQWART sheet has rows for examinees 1..70.
-MAX_EXAMINEES_PER_SECTION = 70
-
-
 class School(TimestampedDoc):
     name: str
     division: str | None = None

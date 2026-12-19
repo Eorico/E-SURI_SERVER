@@ -85,18 +85,6 @@ class AssessmentService:
     def list_for_class(self, class_id: uuid.UUID) -> list[Assessment]:
         return self.assessments.by_class(class_id)
 
-    def by_test_code(self, test_code: str) -> Assessment:
-        assessment = self.assessments.by_code(test_code.strip().upper())
-        if assessment is None:
-            raise NotFoundError("No assessment carries that test code.")
-        return assessment
-
-    def schedule(self, assessment_id: uuid.UUID, when) -> Assessment:
-        assessment = self.get(assessment_id)
-        return self.assessments.update(
-            assessment, date=when, status=AssessmentStatus.scheduled
-        )
-
     # --- answer key -------------------------------------------------------
     def set_answer_key(
         self, assessment_id: uuid.UUID, answers: dict[int, str]
@@ -113,19 +101,6 @@ class AssessmentService:
         ]
         return self.answer_keys.add_all(rows)
 
-    def update_answer(self, assessment_id: uuid.UUID, item_no: int, option: str) -> AnswerKey:
-        """Change one item, for fixing a typo before the first scan."""
-        assessment = self.get(assessment_id)
-        self._guard_key_mutable(assessment)
-        self._validate_answers(assessment, {item_no: option})
-
-        existing = self.answer_keys.item(assessment_id, item_no)
-        if existing is None:
-            return self.answer_keys.add(
-                AnswerKey(assessment_id=assessment_id, item_no=item_no, correct_option=option)
-            )
-        return self.answer_keys.update(existing, correct_option=option)
-
     def get_answer_key(self, assessment_id: uuid.UUID) -> list[AnswerKey]:
         return self.answer_keys.for_assessment(assessment_id)
 
@@ -138,9 +113,6 @@ class AssessmentService:
             key_locked_at=datetime.now(timezone.utc),
             status=AssessmentStatus.in_progress,
         )
-
-    def key_is_complete(self, assessment: Assessment) -> bool:
-        return len(self.answer_keys.for_assessment(assessment.id)) == assessment.item_count
 
     # --- helpers ----------------------------------------------------------
     def _unique_code(self) -> str:

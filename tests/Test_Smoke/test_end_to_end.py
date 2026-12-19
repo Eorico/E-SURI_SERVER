@@ -68,6 +68,7 @@ def register(client: TestClient, **overrides) -> dict:
         "username": "mdelacruz",
         "email": EMAIL,
         "password": PASSWORD,
+        "sex": "female",
         "role": "subject_teacher",
     }
     payload.update(overrides)
@@ -262,6 +263,62 @@ def test_a_bad_body_is_reported_per_field(client):
     assert response.json()["error"]["code"] == "validation_error"
 
 
+def test_registration_asks_every_role_for_their_sex(client):
+    """Male or female, for a subject teacher, a coordinator and an administrator alike."""
+    payload = {
+        "last_name": "Dela Cruz",
+        "first_name": "Maria",
+        "username": "nosex",
+        "email": "nosex@deped.gov.ph",
+        "password": PASSWORD,
+        "role": "subject_teacher",
+    }
+    missing = client.post("/api/v1/auth/register", json=payload)
+    assert missing.status_code == 422
+
+    other = client.post("/api/v1/auth/register", json={**payload, "sex": "other"})
+    assert other.status_code == 422
+
+
+def test_the_profile_says_which_sex_was_given(client, mailbox):
+    assert register(client, sex="male").json()["sex"] == "male"
+    session = client.post(
+        "/api/v1/auth/verify-code", json={"email": EMAIL, "code": code_from(mailbox)}
+    ).json()
+    assert session["profile"]["sex"] == "male"
+
+    head = {"Authorization": f"Bearer {session['access_token']}"}
+    changed = client.patch("/api/v1/auth/me", json={"sex": "female"}, headers=head)
+    assert changed.status_code == 200, changed.text
+    assert client.get("/api/v1/auth/me", headers=head).json()["sex"] == "female"
+
+
+def test_a_name_can_be_corrected_part_by_part(client, mailbox):
+    """Account settings edits the name in DepEd's parts, and can empty the optional ones."""
+    register(client)
+    session = client.post(
+        "/api/v1/auth/verify-code", json={"email": EMAIL, "code": code_from(mailbox)}
+    ).json()
+    head = {"Authorization": f"Bearer {session['access_token']}"}
+
+    renamed = client.patch(
+        "/api/v1/auth/me",
+        json={"first_name": "Maria Clara", "middle_initial": None, "suffix": "Jr."},
+        headers=head,
+    )
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["full_name"] == "Maria Clara Dela Cruz, Jr."
+    assert renamed.json()["middle_initial"] is None
+
+    # A null surname leaves it alone; it is not a way to blank it.
+    kept = client.patch("/api/v1/auth/me", json={"last_name": None}, headers=head)
+    assert kept.json()["last_name"] == "Dela Cruz"
+
+    # And an empty one is refused rather than stored.
+    blank = client.patch("/api/v1/auth/me", json={"last_name": ""}, headers=head)
+    assert blank.status_code == 422
+
+
 def test_an_unknown_field_is_refused_rather_than_ignored(client):
     """Request DTOs forbid extras, so a typo is reported instead of dropped."""
     response = register(client, is_admin=True)
@@ -339,6 +396,7 @@ class TestAccessControl:
             "username": f"user{suffix}",
             "email": f"user{suffix}@deped.gov.ph",
             "password": PASSWORD,
+            "sex": "female",
             "role": role,
         }
         if admin_type:

@@ -62,6 +62,10 @@ def _body(code: str, message: str, details: dict | None = None) -> dict:
     return payload
 
 
+def _reply(status_code: int, code: str, message: str, details: dict | None = None) -> JSONResponse:
+    return JSONResponse(status_code=status_code, content=_body(code, message, details))
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """Attach one handler per failure class. Called by the app factory."""
 
@@ -82,9 +86,11 @@ def register_exception_handlers(app: FastAPI) -> None:
             {"field": ".".join(str(p) for p in err.get("loc", ())), "reason": err.get("msg", "")}
             for err in exc.errors()
         ]
-        return JSONResponse(
-            status_code=HTTP_422_UNPROCESSABLE,
-            content=_body("validation_error", "The request body failed validation.", {"fields": safe}),
+        return _reply(
+            HTTP_422_UNPROCESSABLE,
+            "validation_error",
+            "The request body failed validation.",
+            {"fields": safe},
         )
 
     @app.exception_handler(DuplicateKeyError)
@@ -97,9 +103,10 @@ def register_exception_handlers(app: FastAPI) -> None:
         usernames are already taken.
         """
         logger.warning("duplicate_key", extra={"detail": str(exc.details)})
-        return JSONResponse(
-            status_code=status.HTTP_409_CONFLICT,
-            content=_body("conflict", "That record conflicts with one that already exists."),
+        return _reply(
+            status.HTTP_409_CONFLICT,
+            "conflict",
+            "That record conflicts with one that already exists.",
         )
 
     @app.exception_handler(ServerSelectionTimeoutError)
@@ -112,33 +119,37 @@ def register_exception_handlers(app: FastAPI) -> None:
         "not reachable" rather than as a fault in the request.
         """
         logger.error("mongo_unreachable", extra={"detail": str(exc)})
-        return JSONResponse(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            content=_body("database_unavailable", "The database is not reachable right now."),
+        return _reply(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "database_unavailable",
+            "The database is not reachable right now.",
         )
 
     @app.exception_handler(ExecutionTimeout)
     async def _too_slow(_: Request, exc: ExecutionTimeout) -> JSONResponse:
         """An operation outran its time limit - the old statement_timeout."""
         logger.warning("mongo_timeout", extra={"detail": str(exc)})
-        return JSONResponse(
-            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-            content=_body("database_timeout", "That took too long. Narrow it and try again."),
+        return _reply(
+            status.HTTP_504_GATEWAY_TIMEOUT,
+            "database_timeout",
+            "That took too long. Narrow it and try again.",
         )
 
     @app.exception_handler(PyMongoError)
     async def _database(_: Request, exc: PyMongoError) -> JSONResponse:
         logger.exception("database_error", exc_info=exc)
-        return JSONResponse(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            content=_body("database_unavailable", "The database is not reachable right now."),
+        return _reply(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "database_unavailable",
+            "The database is not reachable right now.",
         )
 
     @app.exception_handler(Exception)
     async def _unhandled(_: Request, exc: Exception) -> JSONResponse:
         # Never leak a traceback or driver message to the client.
         logger.exception("unhandled_error", exc_info=exc)
-        return JSONResponse(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            content=_body("internal_error", "Something went wrong on our end."),
+        return _reply(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            "internal_error",
+            "Something went wrong on our end.",
         )

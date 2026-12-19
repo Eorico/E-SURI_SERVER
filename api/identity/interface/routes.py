@@ -178,6 +178,7 @@ def register(payload: RegisterRequest, service: AuthService = Depends(get_auth_s
         username=payload.username,
         email=payload.email,
         password=payload.password,
+        sex=payload.sex,
         role=payload.role,
         school_id=payload.school_id,
         learning_area_id=payload.learning_area_id,
@@ -270,7 +271,7 @@ def update_me(
     departments: DepartmentRepository = Depends(get_departments),
     storage: StorageService = Depends(get_storage),
 ) -> ProfileOut:
-    changes = payload.model_dump(exclude_none=True)
+    changes = payload.changes()
     updated = profiles.update(principal.profile, **changes) if changes else principal.profile
     return _profile_out(updated, departments, storage)
 

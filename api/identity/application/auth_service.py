@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 
 from api.identity.application.ports import SIGN_IN_REFUSED, AuthGateway, AuthSession
 from api.identity.application.staff_service import RoleDetails
-from api.identity.domain.account import Profile
+from api.identity.domain.account import Profile, Sex
 from api.identity.domain.roles import AdminType, UserRole
 from api.identity.infrastructure.passwords import waste_a_verification
 from api.identity.infrastructure.profile_repository import (
@@ -84,6 +84,7 @@ class AuthService:
         learning_area_id: uuid.UUID | None,
         admin_type: AdminType | None = None,
         department_id: uuid.UUID | None = None,
+        sex: Sex | None = None,
         require_confirmation: bool = True,
     ) -> Profile:
         """Create the account, then mail the code that activates it.
@@ -130,6 +131,7 @@ class AuthService:
                 first_name=first_name,
                 middle_initial=middle_initial,
                 suffix=suffix,
+                sex=sex,
                 username=username,
                 email=email,
                 school_id=school_id,

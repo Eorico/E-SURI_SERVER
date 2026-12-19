@@ -22,7 +22,6 @@ import hashlib
 import hmac
 import secrets
 import uuid
-from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 import jwt
@@ -43,16 +42,6 @@ def _secret() -> str:
     if not settings.JWT_SECRET:
         raise AuthenticationError("Authentication is not configured on this server.")
     return settings.JWT_SECRET
-
-
-@dataclass(frozen=True)
-class IssuedTokens:
-    access_token: str
-    refresh_token: str
-    expires_in: int
-    #: The `sessions` document the refresh token belongs to, so sign-out can
-    #: find it from the access token alone.
-    session_id: uuid.UUID
 
 
 def digest(value: str) -> str:

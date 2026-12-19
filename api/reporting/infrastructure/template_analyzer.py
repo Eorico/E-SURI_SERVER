@@ -76,39 +76,27 @@ def _sheet_digest(sheet: Worksheet) -> dict[str, Any]:
     formulas: list[dict[str, Any]] = []
     density: list[dict[str, int]] = []
 
-    max_row = min(sheet.max_row or 1, MAX_SCAN_ROWS)
-    max_col = min(sheet.max_column or 1, MAX_SCAN_COLS)
-
-    for row in range(1, max_row + 1):
-        numeric = 0
-        first_numeric = last_numeric = 0
-        for column in range(1, max_col + 1):
+    for row in range(1, min(sheet.max_row or 1, MAX_SCAN_ROWS) + 1):
+        numeric_columns: list[int] = []
+        for column in range(1, min(sheet.max_column or 1, MAX_SCAN_COLS) + 1):
             value = sheet.cell(row=row, column=column).value
-            if value is None:
-                continue
-
+            cell = f"{get_column_letter(column)}{row}"
             if isinstance(value, str) and value.startswith("="):
-                if len(formulas) < MAX_FORMULAS_PER_SHEET:
-                    formulas.append(
-                        {
-                            "cell": f"{get_column_letter(column)}{row}",
-                            # Truncated: the shape matters, not the whole expression.
-                            "formula": value[:120],
-                        }
-                    )
-            elif isinstance(value, str):
-                if len(labels) < MAX_LABELS_PER_SHEET and value.strip():
-                    labels.append(
-                        {"cell": f"{get_column_letter(column)}{row}", "text": value.strip()[:120]}
-                    )
+                # Truncated: the shape matters, not the whole expression.
+                formulas.append({"cell": cell, "formula": value[:120]})
+            elif isinstance(value, str) and value.strip():
+                labels.append({"cell": cell, "text": value.strip()[:120]})
             elif isinstance(value, (int, float)):
-                numeric += 1
-                first_numeric = first_numeric or column
-                last_numeric = column
+                numeric_columns.append(column)
 
-        if numeric:
+        if numeric_columns:
             density.append(
-                {"row": row, "numeric": numeric, "from_col": first_numeric, "to_col": last_numeric}
+                {
+                    "row": row,
+                    "numeric": len(numeric_columns),
+                    "from_col": numeric_columns[0],
+                    "to_col": numeric_columns[-1],
+                }
             )
 
     return {
@@ -116,8 +104,8 @@ def _sheet_digest(sheet: Worksheet) -> dict[str, Any]:
         "state": sheet.sheet_state,
         "max_row": sheet.max_row,
         "max_column": sheet.max_column,
-        "labels": labels,
-        "formulas": formulas,
+        "labels": labels[:MAX_LABELS_PER_SHEET],
+        "formulas": formulas[:MAX_FORMULAS_PER_SHEET],
         "numeric_density": density[:MAX_SCAN_ROWS],
         "merged": [str(r) for r in list(sheet.merged_cells.ranges)[:60]],
     }
@@ -480,18 +468,14 @@ def detect_formula_repairs(sheet: Worksheet) -> tuple[list[tuple[str, str]], lis
     operators: dict[int, set[str]] = {}
 
     for row in band_rows:
-        for column in range(2, min(sheet.max_column or 2, MAX_SCAN_COLS) + 1):
-            formula = sheet.cell(row=row, column=column).value
-            if not isinstance(formula, str) or not formula.startswith("="):
+        for formula in _row_text(sheet, row):
+            if not formula.startswith("="):
                 continue
 
             # Dangling cut-off reference: the row number has an extra digit.
             for letters, digits in _CELL_REF.findall(formula):
-                target_row = int(digits)
-                if target_row <= max_row:
-                    continue
                 trimmed = digits[:-1]
-                if trimmed and int(trimmed) <= max_row:
+                if int(digits) > max_row and trimmed and int(trimmed) <= max_row:
                     repairs.add((f"${letters}${digits}", f"${letters}${trimmed}"))
                     affected.add(row)
 
@@ -503,14 +487,23 @@ def detect_formula_repairs(sheet: Worksheet) -> tuple[list[tuple[str, str]], lis
     # A lone ">" among ">=" siblings is the off-by-one, not a deliberate choice.
     strict_rows = {row for row, ops in operators.items() if ops == {">"}}
     inclusive_rows = {row for row, ops in operators.items() if ">=" in ops}
-    if strict_rows and inclusive_rows:
-        for row in strict_rows:
-            for column in range(2, min(sheet.max_column or 2, MAX_SCAN_COLS) + 1):
-                formula = sheet.cell(row=row, column=column).value
-                if isinstance(formula, str) and '">"&' in formula:
-                    for letters, digits in _CELL_REF.findall(formula.split('">"&')[1][:12]):
-                        repairs.add((f'">"&${letters}${digits}', f'">="&${letters}${digits}'))
-                        affected.add(row)
-                    break
+    if not (strict_rows and inclusive_rows):
+        return sorted(repairs), sorted(affected)
+
+    for row in strict_rows:
+        formula = next((text for text in _row_text(sheet, row) if '">"&' in text), None)
+        if formula is None:
+            continue
+        for letters, digits in _CELL_REF.findall(formula.split('">"&')[1][:12]):
+            repairs.add((f'">"&${letters}${digits}', f'">="&${letters}${digits}'))
+            affected.add(row)
 
     return sorted(repairs), sorted(affected)
+
+
+def _row_text(sheet: Worksheet, row: int) -> Iterable[str]:
+    """The text cells of one row, from column B, left to right."""
+    for column in range(2, min(sheet.max_column or 2, MAX_SCAN_COLS) + 1):
+        value = sheet.cell(row=row, column=column).value
+        if isinstance(value, str):
+            yield value

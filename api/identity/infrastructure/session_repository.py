@@ -35,14 +35,6 @@ class SessionRepository(MongoRepository[Session]):
     def by_token(self, token_hash: str) -> Session | None:
         return self.first(token_hash=token_hash)
 
-    def live_for_user(self, user_id: uuid.UUID) -> list[Session]:
-        """Sessions that could still be used - every device someone is signed in on."""
-        return [
-            session
-            for session in self.list(user_id=user_id)
-            if session.is_live
-        ]
-
     def revoke(self, session: Session) -> Session:
         """End one session. Idempotent: revoking twice is not an error."""
         if session.revoked_at is None:

@@ -40,19 +40,6 @@ class StudentRepository(MongoRepository[Student]):
         )
         return self._many(cursor)
 
-    def in_section(self, section_id: uuid.UUID) -> list[Student]:
-        """The learners actively enrolled in a section.
-
-        Two indexed queries where the SQL was one join. Resolving the ids first
-        means each step uses its own index - `ix_enrollments_section`, then the
-        primary key - rather than asking the server to join and then sort.
-        """
-        enrolled = self.other("enrollments").find(
-            {"section_id": section_id, "status": EnrollmentStatus.active.value},
-            projection={"student_id": 1},
-        )
-        return self.by_ids([as_uuid(document["student_id"]) for document in enrolled])
-
 
 class EnrollmentRepository(MongoRepository[Enrollment]):
     model = Enrollment

@@ -53,6 +53,17 @@ def signing_key(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_real_cluster(monkeypatch):
+    """Skip the startup ping that warms the real cluster's connection.
+
+    Every test has its own in-process database, so that ping could only reach
+    out to whatever MONGODB_URI names - and wait seconds for it each time an
+    app starts.
+    """
+    monkeypatch.setattr("api.main.ping", lambda: 0.0)
+
+
+@pytest.fixture(autouse=True)
 def empty_cache():
     """A fresh cache per test.
 
@@ -351,6 +362,7 @@ def sign_up(client, mailbox):
             "username": "Teacher_Maria",
             "email": "maria@deped.gov.ph",
             "password": HTTP_PASSWORD,
+            "sex": "female",
             "role": "subject_teacher",
         }
         payload.update(overrides)

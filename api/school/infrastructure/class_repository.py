@@ -45,10 +45,6 @@ class ClassRepository(MongoRepository[Class]):
             self.list(learning_area_id=learning_area_id, school_year=school_year)
         )
 
-    def by_term(self, term_id: uuid.UUID) -> list[Class]:
-        """Every class in one assessment cycle."""
-        return self.hydrate(self.list(term_id=term_id))
-
     def all_full(self) -> list[Class]:
         return self.hydrate(self.list())
 

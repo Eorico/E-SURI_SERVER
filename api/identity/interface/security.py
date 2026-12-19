@@ -3,9 +3,10 @@
 This server issues the JWT (`api.identity.infrastructure.tokens`); this module verifies it and
 resolves the caller's profile.
 
-`RoleChecker` is a callable dependency, so a route declares the roles it needs
-declaratively and no controller hand-rolls a role test (DRY, and new roles need
-no change here — OCP).
+`Requires` is a callable dependency, so a route declares the permission it
+needs and no controller hand-rolls a role test (DRY). Who holds which
+permission is the grant table's business, so a new role needs no change here
+(OCP).
 """
 
 from __future__ import annotations
@@ -107,17 +108,6 @@ class Principal:
         """
         return self.is_admin_type(AdminType.assessment_coordinator, AdminType.school_head)
 
-    def is_at_least(self, role: UserRole) -> bool:
-        return _RANK[self.role] >= _RANK[role]
-
-
-#: Privilege ordering, used by `is_at_least` for "coordinator or above" checks.
-_RANK: dict[UserRole, int] = {
-    UserRole.subject_teacher: 0,
-    UserRole.subject_coordinator: 1,
-    UserRole.administrator: 2,
-}
-
 
 def remember_user(
     request: Request, user_id: uuid.UUID | str, username: str | None = None
@@ -141,16 +131,6 @@ def remember_user(
         request.scope[USER_NAME_SCOPE_KEY] = username
 
 
-def decode_token(token: str) -> dict:
-    """Verify signature, audience and expiry. Raises on anything unexpected.
-
-    Kept as a thin alias over `api.identity.infrastructure.tokens.decode_access_token`: the tests
-    and the scripts call it by this name, and the verification rules belong
-    beside the code that issues the tokens rather than being stated twice.
-    """
-    return decode_access_token(token)
-
-
 def get_current_user(
     request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
@@ -158,7 +138,7 @@ def get_current_user(
     if credentials is None or not credentials.credentials:
         raise AuthenticationError("Sign in to continue.")
 
-    claims = decode_token(credentials.credentials)
+    claims = decode_access_token(credentials.credentials)
     try:
         user_id = uuid.UUID(str(claims["sub"]))
     except (KeyError, ValueError) as exc:
@@ -188,30 +168,6 @@ def get_principal(
     # saying `Admin_Eorico` - the same thing the person's address bar shows.
     remember_user(request, profile.id, profile.username)
     return Principal(user=user, profile=profile)
-
-
-class RoleChecker:
-    """Dependency enforcing that the caller holds one of the allowed roles."""
-
-    def __init__(self, *allowed: UserRole):
-        self.allowed = frozenset(allowed)
-
-    def __call__(self, principal: Principal = Depends(get_principal)) -> Principal:
-        if self.allowed and principal.role not in self.allowed:
-            raise PermissionDeniedError("Your role does not allow this action.")
-        return principal
-
-
-#: Any signed-in, active account. Used where the route is about the caller
-#: themselves - their own profile - and there is no capability to check.
-require_user = RoleChecker()
-
-#: Kept for the few places that genuinely mean "an administrator of some kind",
-#: regardless of which. Anything that means a *capability* uses `Requires`
-#: instead: `require_admin` could not tell a school head from an assessment
-#: coordinator, which is how the school head ended up with the template
-#: manager and the role assigner.
-require_admin = RoleChecker(UserRole.administrator)
 
 
 class Requires:
@@ -246,40 +202,6 @@ class Requires:
                 )
                 raise PermissionDeniedError(describe(permission))
         return principal
-
-
-class AdminTypeChecker:
-    """Narrows `administrator` to particular kinds of administrator.
-
-    All three types hold the same role, so the role check alone cannot tell
-    them apart - a school head reads reports but does not open a term, and a
-    master teacher sees one department rather than the school.
-    """
-
-    def __init__(self, *allowed: AdminType, reason: str):
-        self.allowed = frozenset(allowed)
-        self.reason = reason
-
-    def __call__(self, principal: Principal = Depends(require_admin)) -> Principal:
-        if principal.admin_type not in self.allowed:
-            raise PermissionDeniedError(self.reason)
-        return principal
-
-
-#: Opening and closing a cycle, and releasing certificates, belong to the one
-#: person who runs the assessment calendar.
-require_assessment_coordinator = AdminTypeChecker(
-    AdminType.assessment_coordinator,
-    reason="Only the assessment coordinator can do this.",
-)
-
-#: Reading the whole school's reports: the coordinator and the school head.
-#: A master teacher reads their department through the department filter.
-require_school_wide_reader = AdminTypeChecker(
-    AdminType.assessment_coordinator,
-    AdminType.school_head,
-    reason="This report covers the whole school; your account is scoped to a department.",
-)
 
 
 def client_ip(request: Request) -> str:

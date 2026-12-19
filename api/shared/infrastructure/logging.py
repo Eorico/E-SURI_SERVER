@@ -221,13 +221,13 @@ class PrettyFormatter(logging.Formatter):
 
     def format(self, record: logging.LogRecord) -> str:
         level = record.levelname
-        parts = [
-            self.paint(self.formatTime(record), DIM),
-            self.paint(f"[{self.tag}]", CYAN),
-            self.paint(f"{level + ':':<{self.LEVEL_WIDTH}}", _LEVEL_COLOURS.get(level, "")),
-            self._body(record),
-        ]
-        line = "  ".join(parts[:2]) + "  " + parts[2] + parts[3]
+        time = self.paint(self.formatTime(record), DIM)
+        tag = self.paint(f"[{self.tag}]", CYAN)
+        # Padded, so every message starts in the same column.
+        level_column = self.paint(
+            f"{level + ':':<{self.LEVEL_WIDTH}}", _LEVEL_COLOURS.get(level, "")
+        )
+        line = f"{time}  {tag}  {level_column}{self._body(record)}"
 
         if record.exc_info:
             line += "\n" + self.paint(redact(self.formatException(record.exc_info)), DIM)

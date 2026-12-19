@@ -19,7 +19,7 @@ import pytest
 
 from api.identity.application.auth_service import AuthService
 from api.identity.infrastructure.auth_gateway import MongoAuthGateway
-from api.identity.domain.account import Profile
+from api.identity.domain.account import Profile, Sex
 from api.identity.domain.roles import AdminType, UserRole
 from api.identity.domain.session import PURPOSE_RESET, PURPOSE_SIGNUP
 from api.identity.infrastructure.profile_repository import (
@@ -121,6 +121,12 @@ class TestRegistration:
         raw = db["users"].find_one({})
         assert PASSWORD not in str(raw)
         assert raw["password_hash"].startswith("$argon2")
+
+    def test_the_sex_given_is_stored(self, service, db):
+        """It decides which teacher mascot the sidebar shows them."""
+        profile = register(service, sex=Sex.female)
+        assert profile.sex is Sex.female
+        assert db["users"].find_one({})["sex"] == "female"
 
     def test_the_role_asked_for_is_the_role_created(self, service):
         """Registration is open, and an administrator account stays one."""

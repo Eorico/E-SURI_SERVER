@@ -59,38 +59,53 @@ def sniff_image_type(data: bytes) -> str | None:
 
 
 def validate_upload(data: bytes, declared_type: str | None) -> str:
-    """Check size and real format. Returns the detected content type."""
-    if not data:
-        raise ValidationError("The uploaded file is empty.")
-    if len(data) > settings.MAX_UPLOAD_BYTES:
-        raise ValidationError(
-            f"That image is larger than {settings.MAX_UPLOAD_BYTES // (1024 * 1024)}MB."
-        )
-
-    detected = sniff_image_type(data)
-    if detected is None or detected not in settings.ALLOWED_UPLOAD_TYPES:
-        raise ValidationError("Upload a JPEG, PNG or WebP photo of the answer sheet.")
-    if declared_type and declared_type.split(";")[0].strip() != detected:
-        logger.warning("upload_type_mismatch", extra={"declared": declared_type, "detected": detected})
-    return detected
+    """Check an answer-sheet photo. Returns the detected content type."""
+    return _check_image(
+        data,
+        declared_type,
+        max_bytes=settings.MAX_UPLOAD_BYTES,
+        empty="The uploaded file is empty.",
+        too_large="That image is larger than {mb}MB.",
+        wrong_type="Upload a JPEG, PNG or WebP photo of the answer sheet.",
+        mismatch_event="upload_type_mismatch",
+    )
 
 
 def validate_avatar(data: bytes, declared_type: str | None) -> str:
-    """Same checks as a scan, with its own size limit and its own wording."""
+    """Check a profile photo: the same rules, its own limit and wording."""
+    return _check_image(
+        data,
+        declared_type,
+        max_bytes=settings.MAX_AVATAR_BYTES,
+        empty="That file is empty.",
+        too_large="That photo is larger than {mb}MB.",
+        wrong_type="Choose a JPEG, PNG or WebP image.",
+        mismatch_event="avatar_type_mismatch",
+    )
+
+
+def _check_image(
+    data: bytes,
+    declared_type: str | None,
+    *,
+    max_bytes: int,
+    empty: str,
+    too_large: str,
+    wrong_type: str,
+    mismatch_event: str,
+) -> str:
+    """Size, then the real format from the file's own first bytes."""
     if not data:
-        raise ValidationError("That file is empty.")
-    if len(data) > settings.MAX_AVATAR_BYTES:
-        raise ValidationError(
-            f"That photo is larger than {settings.MAX_AVATAR_BYTES // (1024 * 1024)}MB."
-        )
+        raise ValidationError(empty)
+    if len(data) > max_bytes:
+        raise ValidationError(too_large.format(mb=max_bytes // (1024 * 1024)))
 
     detected = sniff_image_type(data)
     if detected is None or detected not in settings.ALLOWED_UPLOAD_TYPES:
-        raise ValidationError("Choose a JPEG, PNG or WebP image.")
+        raise ValidationError(wrong_type)
+    # A wrong declared type is only logged: the bytes are what count.
     if declared_type and declared_type.split(";")[0].strip() != detected:
-        logger.warning(
-            "avatar_type_mismatch", extra={"declared": declared_type, "detected": detected}
-        )
+        logger.warning(mismatch_event, extra={"declared": declared_type, "detected": detected})
     return detected
 
 
@@ -270,10 +285,6 @@ class StorageService:
         path = f"{assessment_id}/{submission_id}.{_extension(detected)}"
         return self.store.upload(settings.ANSWER_SHEET_BUCKET, path, stored, detected)
 
-    def upload_sheet_pdf(self, *, assessment_id: uuid.UUID, filename: str, data: bytes) -> str:
-        path = f"{assessment_id}/sheets/{safe_segment(filename)}.pdf"
-        return self.store.upload(settings.ANSWER_SHEET_BUCKET, path, data, "application/pdf")
-
     def upload_certificate(self, *, class_id: uuid.UUID, certificate_id: uuid.UUID, data: bytes) -> str:
         path = f"{class_id}/{certificate_id}.pdf"
         return self.store.upload(settings.CERTIFICATE_BUCKET, path, data, "application/pdf")
@@ -298,16 +309,6 @@ class StorageService:
     def avatar_url(self, path: str) -> str:
         return self.store.signed_url(
             settings.AVATAR_BUCKET, path, settings.SIGNED_URL_TTL_SECONDS
-        )
-
-    def scan_url(self, path: str) -> str:
-        return self.store.signed_url(
-            settings.ANSWER_SHEET_BUCKET, path, settings.SIGNED_URL_TTL_SECONDS
-        )
-
-    def certificate_url(self, path: str) -> str:
-        return self.store.signed_url(
-            settings.CERTIFICATE_BUCKET, path, settings.SIGNED_URL_TTL_SECONDS
         )
 
 

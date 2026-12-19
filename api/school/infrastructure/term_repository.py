@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import uuid
 
-from pymongo import ASCENDING, DESCENDING
+from pymongo import DESCENDING
 
 from api.school.domain.model import Term, TermStatus
 from api.shared.infrastructure.cache import cached
@@ -35,12 +35,6 @@ class TermRepository(MongoRepository[Term]):
         return self.find(
             {"school_id": school_id},
             sort=[("school_year", DESCENDING), ("term_no", DESCENDING)],
-        )
-
-    def in_year(self, school_id: uuid.UUID, school_year: str) -> list[Term]:
-        return self.find(
-            {"school_id": school_id, "school_year": school_year},
-            sort=[("term_no", ASCENDING)],
         )
 
     def by_year_and_number(

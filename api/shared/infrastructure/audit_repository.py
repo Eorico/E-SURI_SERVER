@@ -39,7 +39,3 @@ class AuditRepository(MongoRepository[AuditLog]):
 
     def recent(self, limit: int = 100) -> list[AuditLog]:
         return self.paginate(limit=limit)
-
-    def for_entity(self, entity_type: str, entity_id: uuid.UUID) -> list[AuditLog]:
-        """One record's history — who changed it and when."""
-        return self.list(entity_type=entity_type, entity_id=entity_id)

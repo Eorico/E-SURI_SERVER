@@ -4,9 +4,11 @@
 from __future__ import annotations
 
 import uuid
+from typing import ClassVar
 
 from pydantic import EmailStr, Field, field_validator, model_validator
 
+from api.identity.domain.account import Sex
 from api.identity.domain.roles import AdminType, UserRole
 from api.shared.interface.schemas import DTO, SAFE_NAME, SAFE_SLUG, ORMDto
 
@@ -42,6 +44,8 @@ class RegisterRequest(NameParts):
     username: str = Field(min_length=3, max_length=64)
     email: EmailStr
     password: str = Field(min_length=12, max_length=128)
+    #: Required of every role: male or female.
+    sex: Sex
     role: UserRole = UserRole.subject_teacher
     school_id: uuid.UUID | None = None
     #: Required for a subject coordinator: the subject they are responsible for.
@@ -178,6 +182,8 @@ class ProfileOut(ORMDto):
     first_name: str
     middle_initial: str | None = None
     suffix: str | None = None
+    #: Null only for an account registered before it was asked.
+    sex: Sex | None = None
     #: Assembled by the model from the parts above, so the UI never has to.
     full_name: str
     formal_name: str
@@ -222,6 +228,27 @@ class ProfileUpdate(DTO):
     middle_initial: str | None = Field(default=None, max_length=8)
     suffix: str | None = Field(default=None, max_length=16)
     phone: str | None = Field(default=None, max_length=32)
+    #: So an account made before registration asked can still answer.
+    sex: Sex | None = None
+
+    #: The parts a person may empty. Clearing a middle initial or an extension
+    #: is a real edit; clearing a surname or a sex is not, so a null there
+    #: means "leave it as it is".
+    CLEARABLE: ClassVar[frozenset[str]] = frozenset({"middle_initial", "suffix", "phone"})
+
+    def changes(self) -> dict:
+        """The fields that were sent, as they should be written.
+
+        Built from what was *set* rather than from what is not null: with
+        `exclude_none`, an emptied middle initial was dropped as if it had
+        never been sent, so it could never be removed.
+        """
+        sent = self.model_dump(exclude_unset=True)
+        return {
+            field: value
+            for field, value in sent.items()
+            if value is not None or field in self.CLEARABLE
+        }
 
     @field_validator("last_name", "first_name", "middle_initial", "suffix")
     @classmethod
